@@ -28,9 +28,9 @@ import { ScreenBackground } from '@/components/ScreenBackground';
 import { HeroField } from '@/components/hero/HeroField';
 import { heroState } from '@/components/hero/heroState';
 import { Card } from '@/components/Card';
-import { Donut } from '@/components/Donut';
 import { AssetRow, rowAmount } from '@/components/AssetRow';
 import { OrgLogo } from '@/components/BankLogo';
+import { ProgressRing } from '@/components/ProgressRing';
 import { ActiveGoalCard, MetricCard } from '@/components/goals/GoalCard';
 import { useData } from '@/state/DataContext';
 import {
@@ -579,33 +579,24 @@ export default function HomeScreen() {
                     сверху; КОГДА — нижней строкой под разделителем.
                     Раньше тип события, название, сумма и дата шли вперемешку. */}
                 <View style={styles.heroEventRow}>
-                  <View style={styles.heroEventRing}>
-                    {/* Трек — белый полупрозрачный, заливка — цвет банка: кольцо
-                        показывает, сколько срока (или периода выплаты) прошло. */}
-                    <Donut
-                      segments={[
-                        { value: focusEvent.progress, color: focusHue },
-                        { value: 1 - focusEvent.progress, color: 'rgba(255,255,255,0.85)' },
-                      ]}
-                      size={52}
-                      strokeWidth={4}
-                    />
-                    <View style={styles.heroEventRingIcon} pointerEvents="none">
-                      {focusOrg ? (
-                        <OrgLogo
-                          color={focusOrg.color}
-                          logo={focusOrg.logo}
-                          imageUri={focusOrg.customImageUri}
-                          size={36}
-                          radius={18}
-                          variant="solid"
-                          bordered={false}
-                        />
-                      ) : (
-                        <MaterialCommunityIcons name="flag-outline" size={18} color={focusHue} />
-                      )}
-                    </View>
-                  </View>
+                  {/* Кольцо вплотную вокруг лого, как круги в Cointy: бледный тон
+                      цвета банка — трек, сам цвет — пройденная часть срока или
+                      периода выплаты. */}
+                  <ProgressRing progress={focusEvent.progress} color={focusHue} innerSize={44}>
+                    {focusOrg ? (
+                      <OrgLogo
+                        color={focusOrg.color}
+                        logo={focusOrg.logo}
+                        imageUri={focusOrg.customImageUri}
+                        size={44}
+                        radius={22}
+                        variant="solid"
+                        bordered={false}
+                      />
+                    ) : (
+                      <MaterialCommunityIcons name="flag-outline" size={20} color={focusHue} />
+                    )}
+                  </ProgressRing>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.heroEventName} numberOfLines={1}>{focusEvent.name}</Text>
                     <Text style={styles.heroEventOrg} numberOfLines={1}>
@@ -1126,8 +1117,6 @@ const styles = StyleSheet.create({
   },
   heroEventWhenText: { ...textRole.rowSubtitle, flex: 1, color: tokens.text.secondary },
   heroEventWhenStrong: { fontFamily: font.semibold, color: tokens.text.primary },
-  heroEventRing: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
-  heroEventRingIcon: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   goalSliderClip: { marginHorizontal: -tokens.spacing.screenH, overflow: 'hidden' },
   goalTrack: { flexDirection: 'row' },
   goalSlidePage: { width: SLIDE_W, paddingHorizontal: tokens.spacing.screenH, paddingVertical: 14 },

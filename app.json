@@ -2,13 +2,13 @@
   "expo": {
     "name": "CapFlow",
     "slug": "capflow",
-    "version": "0.9.100",
+    "version": "0.9.101",
     "scheme": "capflow",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
       "package": "com.capflow.app",
-      "versionCode": 221,
+      "versionCode": 222,
       "permissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES"
       ]
