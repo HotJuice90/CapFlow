@@ -233,8 +233,8 @@ export default function HomeScreen() {
   const summary = useMemo(() => portfolioSummary(data), [data]);
   const runRate = useMemo(() => incomeRunRateSeries(data, 30), [data]);
   const taxSummary = useMemo(() => analyticsSummary(data), [data]);
-  // Ближайшее событие — одной фокус-карточкой; остальные не списком (это
-  // работа календаря), а счётчиком «Ещё N» на той же карточке.
+  // Ближайшее событие — одной фокус-карточкой; остальные — в календаре
+  // (тап по карточке), счётчик «ещё N» убран: ничего не объяснял.
   const nextEvents = useMemo(() => upcomingEvents(data, new Date(), 20), [data]);
   // Свёрнут по умолчанию: на главной нужен ответ «сколько без налога / сколько
   // доплатить», полоса и разбивка — по запросу.
@@ -402,7 +402,6 @@ export default function HomeScreen() {
     ? nextEvents.filter((e) => !(e.kind !== 'overdue' && e.daysRemaining === 0))
     : nextEvents;
   const focusEvent = shownEvents[0] ?? null;
-  const moreEvents = Math.max(0, shownEvents.length - 1);
   const eventTone = focusEvent?.kind === 'overdue' ? tokens.semantic.warning : tokens.accent.base;
   // Площадка события: её лого в центре кольца и её цвет в заливке — по лицу
   // банка актив опознаётся быстрее, чем по названию.
@@ -577,7 +576,7 @@ export default function HomeScreen() {
                 onPress={() => { tapBuzz(); router.push('/calendar'); }}
               >
                 {/* Порядок: КТО (лого в кольце, название, банк) и СКОЛЬКО справа —
-                    сверху; КОГДА и «ещё N» — нижней строкой под разделителем.
+                    сверху; КОГДА — нижней строкой под разделителем.
                     Раньше тип события, название, сумма и дата шли вперемешку. */}
                 <View style={styles.heroEventRow}>
                   <View style={styles.heroEventRing}>
@@ -598,6 +597,7 @@ export default function HomeScreen() {
                           logo={focusOrg.logo}
                           imageUri={focusOrg.customImageUri}
                           size={36}
+                          radius={18}
                           variant="solid"
                           bordered={false}
                         />
@@ -632,25 +632,27 @@ export default function HomeScreen() {
                 </View>
                 <View style={styles.heroEventBottom}>
                   <MaterialCommunityIcons
-                    name={focusEvent.kind === 'overdue' ? 'alert-circle-outline' : focusEvent.kind === 'maturity' ? 'flag-outline' : 'calendar-blank-outline'}
+                    name={focusEvent.kind === 'overdue' ? 'alert-circle-outline' : 'calendar-blank-outline'}
                     size={14}
                     color={eventTone}
                   />
+                  {/* Тип события не пишем: его уже говорит подпись под суммой
+                      («освободится» / «~ выплата»), а дата — главное в этой строке
+                      и обрезаться не должна. */}
                   <Text style={[styles.heroEventWhenText, focusEvent.kind === 'overdue' && { color: eventTone }]} numberOfLines={1}>
-                    {focusEvent.kind === 'overdue'
-                      ? `Срок истёк ${-focusEvent.daysRemaining} ${pluralDays(focusEvent.daysRemaining)} назад`
-                      : `${focusEvent.kind === 'maturity' ? 'Окончание срока' : 'Выплата процентов'} · `}
-                    {focusEvent.kind !== 'overdue' ? (
-                      <Text style={styles.heroEventWhenStrong}>
-                        {focusEvent.daysRemaining === 0
-                          ? 'сегодня'
-                          : `${formatDateShort(focusEvent.date)}, через ${focusEvent.daysRemaining} ${pluralDays(focusEvent.daysRemaining)}`}
-                      </Text>
-                    ) : null}
+                    {focusEvent.kind === 'overdue' ? (
+                      `Срок истёк ${-focusEvent.daysRemaining} ${pluralDays(focusEvent.daysRemaining)} назад`
+                    ) : (
+                      <>
+                        <Text style={styles.heroEventWhenStrong}>
+                          {focusEvent.daysRemaining === 0 ? 'Сегодня' : formatDateShort(focusEvent.date)}
+                        </Text>
+                        {focusEvent.daysRemaining > 0
+                          ? ` · через ${focusEvent.daysRemaining} ${pluralDays(focusEvent.daysRemaining)}`
+                          : ''}
+                      </>
+                    )}
                   </Text>
-                  {moreEvents > 0 ? (
-                    <Text style={styles.heroEventMore}>Ещё {moreEvents} ›</Text>
-                  ) : null}
                 </View>
                 {focusEvent.kind === 'overdue' && idle.total > 0 ? (
                   <View style={styles.heroEventFoot}>
@@ -1124,7 +1126,6 @@ const styles = StyleSheet.create({
   },
   heroEventWhenText: { ...textRole.rowSubtitle, flex: 1, color: tokens.text.secondary },
   heroEventWhenStrong: { fontFamily: font.semibold, color: tokens.text.primary },
-  heroEventMore: { ...textRole.chip, color: tokens.accent.base },
   heroEventRing: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
   heroEventRingIcon: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   goalSliderClip: { marginHorizontal: -tokens.spacing.screenH, overflow: 'hidden' },
