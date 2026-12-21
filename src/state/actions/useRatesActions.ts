@@ -104,7 +104,7 @@ export function useRatesActions(data: AppData, persist: Persist): RatesActions {
           // текущего — только после перезапуска приложения.
           ...(prev.params.taxFreeLimitManual
             ? {}
-            : { taxFreeLimit: taxFreeLimitForYear(merged, new Date().getFullYear()) }),
+            : { taxFreeLimit: taxFreeLimitForYear(merged, Math.min(new Date().getFullYear(), 2026)) }),
         },
       };
     });

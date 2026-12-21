@@ -89,14 +89,14 @@ export function migrate(data: AppData): AppData {
   // Пока синхронизации не было, приложение знало актуальные 14,25 и считало
   // премию к ключевой по дефолтным 16.
   next.params = { ...next.params, keyRate: currentKeyRate(next.keyRateHistory) };
-  // Необлагаемый лимит текущего года — тоже производная от истории ставок
+  // Необлагаемый лимит (по 2026 год: дальше его даёт taxFreeLimitOf) — тоже производная от истории ставок
   // (1 млн × максимум года). Закрытые годы фиксируются отдельно в
   // taxYearRecords и задним числом не меняются. Флаг `taxFreeLimitManual`
   // ставится, только когда человек вписал своё число на экране налогов.
   if (!next.params.taxFreeLimitManual) {
     next.params = {
       ...next.params,
-      taxFreeLimit: taxFreeLimitForYear(next.keyRateHistory, new Date().getFullYear()),
+      taxFreeLimit: taxFreeLimitForYear(next.keyRateHistory, Math.min(new Date().getFullYear(), 2026)),
     };
   }
   if (!(next.schemaVersion >= SCHEMA_VERSION)) next.schemaVersion = SCHEMA_VERSION;

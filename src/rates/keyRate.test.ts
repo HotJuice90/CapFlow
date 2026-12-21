@@ -1,4 +1,4 @@
-import { currentKeyRate, maxKeyRateForYear, taxFreeLimitForYear } from './keyRate';
+import { currentKeyRate, isLimitEstimated, maxKeyRateForYear, taxFreeLimitForYear } from './keyRate';
 
 const history = [
   { date: '2026-06-22', rate: 14.25 },
@@ -30,12 +30,22 @@ describe('taxFreeLimitForYear', () => {
     expect(taxFreeLimitForYear(history, 2026)).toBe(160_000);
   });
 
-  it('2027: ставка весь год держится на последней известной', () => {
-    expect(taxFreeLimitForYear(history, 2027)).toBe(142_500);
+  it('2027: максимум ПРЕДЫДУЩЕГО года, а не своего — 160 000', () => {
+    expect(taxFreeLimitForYear(history, 2027)).toBe(160_000);
+  });
+
+  it('2028: по ставкам 2027, пока они не известны — по последней', () => {
+    expect(taxFreeLimitForYear(history, 2028)).toBe(142_500);
+  });
+
+  it('предварительный, пока впереди есть 1-е число базового года', () => {
+    expect(isLimitEstimated(2027, new Date(2026, 10, 22))).toBe(true);
+    expect(isLimitEstimated(2027, new Date(2026, 11, 21))).toBe(false);
+    expect(isLimitEstimated(2028, new Date(2027, 5, 1))).toBe(true);
   });
 
   it('снижение внутри года не опускает лимит ниже максимума', () => {
     // На 1 января 2026 действовали 16% — они и задают лимит, хотя к июню 14,25%.
-    expect(taxFreeLimitForYear(history, 2026)).toBeGreaterThan(taxFreeLimitForYear(history, 2027));
+    expect(taxFreeLimitForYear(history, 2026)).toBeGreaterThan((1_000_000 * 14.25) / 100);
   });
 });

@@ -821,7 +821,7 @@ describe('assetOutcome', () => {
   it('закрытый: доход и налог на дату закрытия, а не на сегодня', () => {
     const data = { ...base, assets: [closed] };
     const view = findAssetView(data, 'ap', now)!;
-    const o = assetOutcome(view, data.params, '2026-08-01');
+    const o = assetOutcome(view, data, '2026-08-01');
     expect(Math.round(o.earned)).toBe(48_048);
     expect(Math.round(o.tax)).toBe(6_246);
     expect(o.days).toBe(61);
@@ -830,20 +830,20 @@ describe('assetOutcome', () => {
 
   it('налог платит сам — приходит всё, налог отдельно', () => {
     const data = { ...base, assets: [closed] };
-    const o = assetOutcome(findAssetView(data, 'ap', now)!, data.params, '2026-08-01');
+    const o = assetOutcome(findAssetView(data, 'ap', now)!, data, '2026-08-01');
     expect(Math.round(o.payout)).toBe(2_548_048);
   });
 
   it('налог удерживает площадка — приходит уже за вычетом', () => {
     const data = { ...base, assets: [{ ...closed, taxWithheldByBank: true }] };
-    const o = assetOutcome(findAssetView(data, 'ap', now)!, data.params, '2026-08-01');
+    const o = assetOutcome(findAssetView(data, 'ap', now)!, data, '2026-08-01');
     expect(Math.round(o.payout)).toBe(2_548_048 - 6_246);
   });
 
   it('активный срочный: знает доход за весь срок и что придёт в конце', () => {
     const active = { ...closed, status: 'active' as const, closedDate: undefined };
     const data = { ...base, assets: [active] };
-    const o = assetOutcome(findAssetView(data, 'ap', new Date(2026, 6, 1))!, data.params, '2026-07-01');
+    const o = assetOutcome(findAssetView(data, 'ap', new Date(2026, 6, 1))!, data, '2026-07-01');
     expect(Math.round(o.termIncome!)).toBe(48_048);
     expect(Math.round(o.atMaturity!)).toBe(2_548_048);
     expect(o.earned).toBeLessThan(o.termIncome!);
@@ -924,13 +924,13 @@ describe('переход через Новый год: налог по дате 
   const paid2026 = perDay * 153;
   const paid2027 = perDay * 62;
 
-  test('в ноябре: доход по годам выплат, 2027 оценён по текущей ключевой', () => {
+  test('в ноябре: доход по годам выплат, лимит 2027 — по максимуму 2026', () => {
     const [v] = buildAssetViews(data, nov);
     const [s26, s27] = v.derived.yearSegments!;
     expect(s26.income).toBeCloseTo(paid2026, 2);
     expect(s27.income).toBeCloseTo(paid2027, 2);
     expect(s26.tax).toBeCloseTo((paid2026 - 210_000) * 0.13, 2);
-    expect(s27.tax).toBeCloseTo((paid2027 - 160_000) * 0.13, 2);
+    expect(s27.tax).toBeCloseTo((paid2027 - 210_000) * 0.13, 2);
     expect(s27.limitByCurrentRate).toBe(true);
   });
 
@@ -961,14 +961,14 @@ describe('переход через Новый год: налог по дате 
     expect(total).toBeCloseTo((paid2026 - 210_000) * 0.13, 2);
   });
 
-  test('в январе: 2026 прошлый (лимит из истории), 2027 текущий (лимит из настроек)', () => {
+  test('в январе: 2026 прошлый (лимит из истории), 2027 текущий (лимит по максимуму 2026)', () => {
     const [v] = buildAssetViews(janData, jan);
     const [s26, s27] = v.derived.yearSegments!;
     expect(s26.past).toBe(true);
     expect(s27.current).toBe(true);
     expect(s27.limitByCurrentRate).toBe(false);
     expect(s26.tax).toBeCloseTo((paid2026 - 210_000) * 0.13, 2);
-    expect(s27.tax).toBeCloseTo((paid2027 - 160_000) * 0.13, 2);
+    expect(s27.tax).toBeCloseTo((paid2027 - 210_000) * 0.13, 2);
   });
 
   test('доход по годам не зависит от того, когда смотришь', () => {
@@ -985,7 +985,7 @@ describe('переход через Новый год: налог по дате 
     expect(computeTaxYearRecord(atEnd, 2027).taxableIncome).toBeCloseTo(perDay * 215, 2);
     const [v] = buildAssetViews({ ...data, assets: atEnd.assets }, nov);
     expect(v.derived.yearSegments).toBeUndefined();
-    expect(v.derived.tax).toBeCloseTo((perDay * 215 - 160_000) * 0.13, 2);
+    expect(v.derived.tax).toBeCloseTo((perDay * 215 - 210_000) * 0.13, 2);
   });
 
   test('ежедневная выплата: проценты за 31 декабря — в 2027', () => {
@@ -1000,7 +1000,7 @@ describe('переход через Новый год: налог по дате 
     const [s26, s27] = views.find((v) => v.asset.id === 'ny2')!.derived.yearSegments!;
     // Первый вклад уже выбрал лимит 2026 → у второго налог со всей выплаты 2026.
     expect(s26.tax).toBeCloseTo(s26.income * 0.13, 2);
-    // Лимит 2027 первый занял на paid2027 (больше 160 000) → у второго налог со всего.
+    // Лимит 2027 первый занял на paid2027 (больше 210 000) → у второго налог со всего.
     expect(s27.tax).toBeCloseTo(s27.income * 0.13, 2);
   });
 });

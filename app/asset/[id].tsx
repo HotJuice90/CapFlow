@@ -83,8 +83,8 @@ export default function AssetScreen() {
   // Годовые сегменты — есть только у срочного, срок которого выходит за год.
   const yearSegs = view?.derived.yearSegments;
   const outcome = useMemo(
-    () => (view ? assetOutcome(view, data.params, closedIso ?? todayIso()) : undefined),
-    [view, data.params, closedIso],
+    () => (view ? assetOutcome(view, data, closedIso ?? todayIso()) : undefined),
+    [view, data, closedIso],
   );
   // Закрытие — такое же событие жизни актива, как открытие, и в истории его
   // не хватало. Сумма — та, что вернулась на счёт (см. assetOutcome).
@@ -133,7 +133,7 @@ export default function AssetScreen() {
     if (!id || !view) return;
     // Та же арифметика, что покажет потом «Итог» закрытого актива.
     const atClose = { ...view, derived: calculate(view.asset, view.instrument, data.params, closeIso, 0) };
-    const payout = assetOutcome(atClose, data.params, closeIso).payout;
+    const payout = assetOutcome(atClose, data, closeIso).payout;
     const finish = async (toFree: boolean) => {
       await setAssetStatus(id, 'closed', closeIso);
       if (toFree && payout > 0) {

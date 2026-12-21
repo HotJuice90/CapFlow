@@ -77,9 +77,9 @@ describe('вклад (срочный, простой процент)', () => {
     expect(d.net).toBeCloseTo(180_000 - (180_000 - 160_000) * 0.13, 2);
   });
 
-  test('когда 2027 наступил — лимит 2027 из настроек (210k), налога нет', () => {
-    const d = calculate(asset, depositInstrument, params, '2027-01-01');
-    expect(d.tax).toBe(0);
+  test('когда 2027 наступил — лимит из контекста года, а не из настроек (они про 2026)', () => {
+    const d = calculate(asset, depositInstrument, params, '2027-01-01', 0, { limitForYear: { 2027: 170_000 } });
+    expect(d.tax).toBeCloseTo((180_000 - 170_000) * 0.13, 2);
   });
 
   test('премия к ключевой ставке', () => {

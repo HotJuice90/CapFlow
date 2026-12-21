@@ -7,6 +7,7 @@ import type {
   FinancialInstrument,
   PayoutPeriod,
 } from '@/domain/types';
+import { FLAT_RATE, isAgentYear, isPlatformTaxed } from './ndfl';
 import { calcAssetTax, DEPOSIT_TAX_EXEMPT_YEARS } from './tax';
 import { addDays, clamp, dayIndex, daysInMonth, daysInYear, diffDays, parseLocal } from './dayCount';
 
@@ -53,6 +54,10 @@ export interface YearSegment {
 export interface TaxYearsContext {
   limitUsedByYear?: Record<number, number>;
   limitForYear?: Record<number, number>;
+  /** Ставка на проценты по годам с 2027, % (ступень прочего дохода). Нет — 13. */
+  rateForYear?: Record<number, number>;
+  /** Годы, лимит которых ещё может измениться. Нет — решает сам движок. */
+  estimatedYears?: number[];
 }
 
 export function periodsPerYear(period: PayoutPeriod | undefined): number {
@@ -724,15 +729,36 @@ export function yearSegments(
 }
 
 /**
+ * Оценка налога актива за год с 2027-го: сверх остатка лимита по ставке ступени.
+ * Точный налог года (все банки, ступени, доплата) — taxCurve в state/taxYear.ts.
+ */
+function agentTax(
+  income: number,
+  year: number,
+  params: CalcParams,
+  asset: Asset,
+  instrument: FinancialInstrument,
+  limitUsed: number,
+  ctx: TaxYearsContext,
+): number {
+  if (isPlatformTaxed(asset, instrument, year)) return (Math.max(0, income) * FLAT_RATE) / 100;
+  const limit = ctx.limitForYear?.[year] ?? (1_000_000 * params.keyRate) / 100;
+  const rate = ctx.rateForYear?.[year] ?? FLAT_RATE;
+  return (Math.max(0, income - Math.max(0, limit - limitUsed)) * rate) / 100;
+}
+
+/**
  * Налог одного годового сегмента. Лимит года: из контекста, иначе текущий год —
  * `params.taxFreeLimit`, будущий — 1 млн × текущая ключевая (оценка, помечается
- * `limitByCurrentRate`). Ручной лимит (`taxFreeLimitManual`) — один на все годы.
+ * `limitByCurrentRate`). Ручной лимит (`taxFreeLimitManual`) — только текущего
+ * года; с 2027 года ручных ставки и лимита нет, см. agentTax.
  * Годы полного освобождения процентов по вкладам (2021–2022) — без налога.
  */
 function withSegmentTax(
   seg: YearSegment,
   params: CalcParams,
   asset: Asset,
+  instrument: FinancialInstrument,
   nowIso: string,
   limitAlreadyUsed: number,
   ctx: TaxYearsContext,
@@ -743,7 +769,15 @@ function withSegmentTax(
     return { ...seg, tax: 0, limitByCurrentRate: false };
   }
   const fromCtx = ctx.limitForYear?.[seg.year];
-  const limit = params.taxFreeLimitManual
+  if (isAgentYear(seg.year)) {
+    const used = ctx.limitUsedByYear?.[seg.year] ?? (seg.year === nowYear ? limitAlreadyUsed : 0);
+    return {
+      ...seg,
+      tax: agentTax(seg.income, seg.year, params, asset, instrument, used, ctx),
+      limitByCurrentRate: ctx.estimatedYears?.includes(seg.year) ?? (future && fromCtx === undefined),
+    };
+  }
+  const limit = params.taxFreeLimitManual && seg.year === nowYear
     ? params.taxFreeLimit
     : fromCtx ?? (future ? (1_000_000 * params.keyRate) / 100 : params.taxFreeLimit);
   const used = ctx.limitUsedByYear?.[seg.year] ?? (seg.year === nowYear ? limitAlreadyUsed : 0);
@@ -803,7 +837,11 @@ export function calculate(
 
   // Налог на месяц: считаем эффективную (после общего лимита) годовую ставку
   // налога и переносим её на месячный доход — та же логика, что и «доход».
-  const annualTax = calcAssetTax(annualRunRate, params, limitAlreadyUsed, asset.taxWithheldByBank);
+  const taxNowYear = parseInt(isoAny(now).slice(0, 4), 10);
+  const taxNow = (income: number) => (isAgentYear(taxNowYear)
+    ? agentTax(income, taxNowYear, params, asset, instrument, limitAlreadyUsed, taxYears)
+    : calcAssetTax(income, params, limitAlreadyUsed, asset.taxWithheldByBank));
+  const annualTax = taxNow(annualRunRate);
   const effectiveTaxRate = annualRunRate > 0 ? annualTax / annualRunRate : 0;
   const monthlyTax = incomePerMonth * effectiveTaxRate;
   const monthlyNet = incomePerMonth - monthlyTax;
@@ -824,7 +862,7 @@ export function calculate(
     const endYear = parseInt(asset.endDate.slice(0, 4), 10);
     const taxed = endYear > openYear
       ? yearSegments(asset, instrument, { from: asset.openDate, to: asset.endDate }, now)
-          .map((seg) => withSegmentTax(seg, params, asset, isoAny(now), limitAlreadyUsed, taxYears))
+          .map((seg) => withSegmentTax(seg, params, asset, instrument, isoAny(now), limitAlreadyUsed, taxYears))
       : [withSegmentTax(
           {
             year: openYear, from: asset.openDate, to: addDays(asset.endDate, 1),
@@ -832,7 +870,7 @@ export function calculate(
             past: openYear < nowYear,
             current: openYear === nowYear,
           },
-          params, asset, isoAny(now), limitAlreadyUsed, taxYears,
+          params, asset, instrument, isoAny(now), limitAlreadyUsed, taxYears,
         )];
     // Карточке разбивка нужна, только если выплаты реально в разных годах.
     const paidYears = taxed.filter((seg) => seg.income > 0);
@@ -881,7 +919,7 @@ export function calculate(
   // Бессрочный (накопительный счёт): нет срока/прогресса. Тот же `now`, что и
   // для balanceNow выше — accrued уже посчитан в том же проходе, второй раз не считаем.
   const earnedSoFar = accruedToNow;
-  const tax = calcAssetTax(earnedSoFar, params, limitAlreadyUsed, asset.taxWithheldByBank);
+  const tax = taxNow(earnedSoFar);
   const net = earnedSoFar - tax;
 
   return {

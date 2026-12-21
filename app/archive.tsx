@@ -84,7 +84,7 @@ export default function ArchiveScreen() {
         if (isStale) return { asset, instrument, organization, snapshot, isStale };
         const closedIso = assetClosedDate(data, asset);
         const view = findAssetView(data, asset.id);
-        const outcome = view ? assetOutcome(view, data.params, closedIso ?? asset.openDate) : undefined;
+        const outcome = view ? assetOutcome(view, data, closedIso ?? asset.openDate) : undefined;
         return { asset, instrument, organization, snapshot, isStale, outcome, closedIso, closingRate: view?.derived.currentRate };
       })
       .filter((e): e is ArchiveEntry => e !== null)

@@ -158,6 +158,15 @@ Metro регулярно отваливался и терял времени б�
   (`types.ts`, `banks.ts`, `goalIcons.ts`, `keyRateHistory.ts`, `keyRateMeetings.ts`,
   `bankTiming.ts`). `src/storage/` — схема `AppData` и репозиторий + миграции.
   `src/format/`, `src/i18n/`, `src/theme/` — правила представления.
+- **Налог с 2027 года** — только из `src/state/taxYear.ts` (`taxCurve`/`taxYear`), своей
+  арифметики на экранах не писать. Правила шкалы и удержания — `src/calc/ndfl.ts`.
+  Банк удерживает сам со своих выплат, `toPay` — доплата по ФНС до 1 декабря. Годы до
+  2026 включительно — старые формулы (`tax.ts`), их числа не менять.
+  `params.taxRate`, `taxFreeLimit` и `taxFreeLimitManual` — это параметры 2026 года и
+  раньше; лимит любого года брать через `taxFreeLimitOf`. Год дохода — по дню выплаты.
+  `taxWithheldByBank` = «удерживает площадка, без лимита» (ЦФА, брокер), у обычного
+  банка и в 2027 он `false`; проверять через `isPlatformTaxed`. Курсы, `convert` и
+  `buildHistoryItems` живут в `src/state/base.ts`.
 - **Типографика — роли текста `src/theme/textRoles.ts` (`textRole.*`)**: размер,
   lineHeight (= размер + 2), вес (400/500/600) и трекинг задаются ТОЛЬКО там; экран берёт
   роль (`sectionTitle`, `blockValue`, `rowTitle`, `rowSubtitle`, `pill`, `chip`, `link`…),

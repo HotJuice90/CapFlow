@@ -1,11 +1,15 @@
 import type { Asset, AssetView, CurrencyCode, FinancialInstrument, Goal, Organization, PayoutRecord, Snapshot, TaxYearRecord } from '@/domain/types';
-import { accrualSeries, calculate, paidIncomeSeries, payoutBoundaryDates, yearSegments, calcAssetTax, calcTax, daysInYear, diffDays, DEPOSIT_TAX_EXEMPT_YEARS, parseLocal, periodsPerYear } from '@/calc';
+import { accrualSeries, calculate, paidIncomeSeries, payoutBoundaryDates, yearSegments, AGENT_REGIME_FROM, calcAssetTax, calcTax, daysInYear, diffDays, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, isAgentYear, isPlatformTaxed, parseLocal, periodsPerYear } from '@/calc';
 import type { AppData } from '@/storage/types';
 import type { KeyRatePoint } from '@/domain/keyRateHistory';
 import { tokens } from '@/theme';
 import { uid } from '@/utils/id';
 import { CURRENCY_SYMBOL } from '@/format';
-import { maxKeyRateForYear, taxFreeLimitForYear } from '@/rates/keyRate';
+import { maxKeyRateForYear } from '@/rates/keyRate';
+import { buildHistoryItems, closedDateFallback, convert, crossRate, effectiveRate, startOfDay, type HistoryItem } from './base';
+import { dataForYear, flatTaxRate, frozenYearParams, taxContextFor, taxCurve, taxFreeLimitOf, taxYear as taxYearOf, type TaxPoint } from './taxYear';
+
+export { convert, crossRate, effectiveRate } from './base';
 
 const CURRENCY_COLOR: Record<string, string> = {
   RUB: '#62709C',
@@ -19,22 +23,6 @@ const CURRENCY_COLOR: Record<string, string> = {
   AED: '#00843D',
   BRL: '#009C3B',
 };
-
-/** Действующий курс валюты: ручной override приоритетнее автокурса ЦБ. */
-export function effectiveRate(data: AppData, code: CurrencyCode): number {
-  return data.manualRates[code] ?? data.rates[code] ?? 1;
-}
-
-/** Курс code относительно base (сколько base за 1 единицу code) — кросс-курс через ₽. */
-export function crossRate(data: AppData, code: CurrencyCode, base: CurrencyCode): number {
-  return effectiveRate(data, code) / effectiveRate(data, base);
-}
-
-/** Пересчёт суммы из валюты актива в основную валюту приложения (по последним курсам). */
-export function convert(amount: number, from: CurrencyCode, data: AppData): number {
-  const inRub = amount * effectiveRate(data, from);
-  return inRub / effectiveRate(data, data.settings.defaultCurrency);
-}
 
 /** Баланс свободных денег вне активов — сумма ленты движений в defaultCurrency.
  *  Заменяет старый ручной manualTotalCapital (единое число, которое пользователь
@@ -125,30 +113,23 @@ function buildAssetViewsUncached(data: AppData, now: Date): AssetView[] {
       const byYear: Record<number, number> = {};
       for (const y of incomes.keys()) byYear[y] = usedAt(y);
       limitUsedByYearById.set(asset.id, byYear);
-      for (const [y, inc] of incomes) termUsedByYear.set(y, (termUsedByYear.get(y) ?? 0) + inc);
+      for (const [y, inc] of incomes) {
+        // Облигации и ЦФА с 2027 года лимит не занимают (см. isPlatformTaxed).
+        if (isPlatformTaxed(asset, instrument, y)) continue;
+        termUsedByYear.set(y, (termUsedByYear.get(y) ?? 0) + inc);
+      }
     } else {
       perpetualUsed += convert((asset.amount * asset.rate) / 100, asset.currency, data);
     }
   }
-  // Лимиты прошедших лет — по истории ключевой (текущий берётся из params,
-  // будущий движок оценит по текущей ставке сам).
-  const limitForYear: Record<number, number> = {};
-  if (!data.params.taxFreeLimitManual) {
-    for (const byYear of limitUsedByYearById.values()) {
-      for (const y of Object.keys(byYear).map(Number)) {
-        if (y < nowYear && limitForYear[y] === undefined) limitForYear[y] = taxFreeLimitForYear(data.keyRateHistory, y);
-      }
-    }
-  }
-
   return active.map(({ asset, instrument, organization }) => ({
     asset,
     instrument,
     organization,
-    derived: calculate(asset, instrument, data.params, now, limitUsedById.get(asset.id) ?? 0, {
-      limitUsedByYear: limitUsedByYearById.get(asset.id),
-      limitForYear,
-    }),
+    // Лимиты и ставки по годам — taxContextFor: прошедшие годы по истории
+    // ключевой, 2026 из настроек, с 2027 по максимуму предыдущего года.
+    derived: calculate(asset, instrument, data.params, now, limitUsedById.get(asset.id) ?? 0,
+      taxContextFor(data, asset, now, limitUsedByYearById.get(asset.id), limitUsedById.get(asset.id))),
   }));
 }
 
@@ -194,18 +175,13 @@ export function findAssetView(data: AppData, id: string | undefined, now: Date =
   // последнего снимка.
   const closedIso = asset.closedDate ?? closedDateFallback(data, asset.id);
   const asOf = closedIso ? parseLocal(closedIso) : now;
-  return { asset, instrument, organization, derived: calculate(asset, instrument, data.params, asOf, 0) };
+  return { asset, instrument, organization, derived: calculate(asset, instrument, data.params, asOf, 0, taxContextFor(data, asset, asOf)) };
 }
 
 /** Дата закрытия актива: явное поле, а у старых записей — дата последнего снимка. */
 export function assetClosedDate(data: AppData, asset: Asset): string | undefined {
   if (asset.status === 'active') return undefined;
   return asset.closedDate ?? closedDateFallback(data, asset.id);
-}
-
-function closedDateFallback(data: AppData, assetId: string): string | undefined {
-  const snaps = data.snapshots.filter((s) => s.assetId === assetId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return snaps[0]?.createdAt.slice(0, 10);
 }
 
 export interface PortfolioSummary {
@@ -551,7 +527,7 @@ export function assetYearIncomes(data: AppData, now: Date = new Date()): AssetYe
     out.push({
       asset, instrument, fact, remaining, annual: fact + remaining,
       taxableFact, taxableAnnual,
-      self: !asset.taxWithheldByBank,
+      self: !isPlatformTaxed(asset, instrument, now.getFullYear()),
       closed: !!closedAt,
     });
   }
@@ -566,6 +542,10 @@ export interface TaxByInstrumentRow {
   /** Прогноз/итог за год — для срочных и закрытых это уже финальная, точная
    *  цифра (весь их этот-годовой срок известен наперёд). */
   tax: number;
+  /** Из tax: удержит банк или площадка. */
+  withheld: number;
+  /** Из tax: доплатить самому (с 2027 года — доля в общей доплате). */
+  toPay: number;
   /** Только для АКТИВНЫХ бессрочных (без фиксированного срока) — реально
    *  накопленный (не прогнозный) налог с начала года по сегодня. У срочных и
    *  закрытых своего «на сегодня» нет: их `tax` и так точная финальная сумма,
@@ -597,25 +577,34 @@ export interface TaxByInstrumentRow {
  */
 export function taxByInstrument(data: AppData, now: Date = new Date()): TaxByInstrumentRow[] {
   const rate = data.params.taxRate / 100;
+  // С 2027 года налог строки — её доля в общем расчёте года (удержано банком
+  // плюс доплата), поэтому список сходится с итогом и лимит в нём уже учтён.
+  const agent = isAgentYear(now.getFullYear()) ? taxYearOf(data, now.getFullYear(), now) : undefined;
+  const parts = (p: TaxPoint, id: string) => p.byAsset.get(id) ?? { withheld: 0, toPay: 0 };
   return assetYearIncomes(data, now)
     .filter((r) => r.taxableAnnual > 0)
     .map((r) => {
       // «Зафиксирован» — когда доход за год уже не изменится: срочный с
       // известным сроком либо уже закрытый актив.
       const fixed = r.remaining <= 0 || (r.instrument.behavior === 'term' && !!r.asset.endDate);
+      const full = agent && parts(agent.full, r.asset.id);
+      const fact = agent && parts(agent.fact, r.asset.id);
+      const taxFact = fact ? fact.withheld + fact.toPay : r.taxableFact * rate;
       return {
         key: r.asset.id,
         name: r.asset.title ? `${r.instrument.name} · ${r.asset.title}` : r.instrument.name,
         typeId: r.instrument.typeId,
         organizationId: r.instrument.organizationId,
-        tax: r.taxableAnnual * rate,
+        tax: full ? full.withheld + full.toPay : r.taxableAnnual * rate,
+        withheld: full ? full.withheld : r.self ? 0 : r.taxableAnnual * rate,
+        toPay: full ? full.toPay : r.self ? r.taxableAnnual * rate : 0,
         // Факт «на сегодня» — ТОЛЬКО для бессрочных. У срочного набежавшее не
         // соответствует ничему реальному: забрать эти деньги посреди срока без
         // потери процентов нельзя, поэтому показывать «уже набежало» нечестно.
         // У бессрочного наоборот: снял в любой день — банк начислил на эту
         // сумму, и её надо знать. У срочного значима одна цифра — итоговая,
         // она известна заранее и не меняется (замочек в UI).
-        taxToDate: !fixed && r.taxableFact > 0 ? r.taxableFact * rate : undefined,
+        taxToDate: !fixed && r.taxableFact > 0 ? taxFact : undefined,
         fixed,
         closed: r.closed,
       };
@@ -631,6 +620,8 @@ export interface TaxByOrganizationRow {
   customImageUri?: string;
   /** См. TaxByInstrumentRow.tax — сумма той же величины по всем активам площадки. */
   tax: number;
+  withheld: number;
+  toPay: number;
   /** См. TaxByInstrumentRow.taxToDate — сумма только там, где она определена
    *  (у активных бессрочных); если на площадке таких нет, поля вообще не будет. */
   taxToDate?: number;
@@ -648,11 +639,13 @@ export function taxByOrganization(data: AppData, now: Date = new Date()): TaxByO
   // точный tax у срочных/закрытых — см. r.taxToDate ?? r.tax в отрисовке) и
   // «итог/прогноз за год» (просто tax) — те же две величины, что и у строки
   // актива, только суммой по всем активам площадки.
-  const groups = new Map<string, { known: number; forecast: number; hasToDate: boolean; allFixed: boolean }>();
+  const groups = new Map<string, { known: number; forecast: number; withheld: number; toPay: number; hasToDate: boolean; allFixed: boolean }>();
   for (const r of taxByInstrument(data, now)) {
-    const g = groups.get(r.organizationId) ?? { known: 0, forecast: 0, hasToDate: false, allFixed: true };
+    const g = groups.get(r.organizationId) ?? { known: 0, forecast: 0, withheld: 0, toPay: 0, hasToDate: false, allFixed: true };
     g.known += r.taxToDate ?? r.tax;
     g.forecast += r.tax;
+    g.withheld += r.withheld;
+    g.toPay += r.toPay;
     if (r.taxToDate !== undefined) g.hasToDate = true;
     if (!r.fixed) g.allFixed = false;
     groups.set(r.organizationId, g);
@@ -668,6 +661,8 @@ export function taxByOrganization(data: AppData, now: Date = new Date()): TaxByO
       logo: org.logo,
       customImageUri: org.customImageUri,
       tax: g.forecast,
+      withheld: g.withheld,
+      toPay: g.toPay,
       taxToDate: g.hasToDate ? g.known : undefined,
       fixed: g.allFixed,
     });
@@ -699,7 +694,7 @@ export function analyticsSummary(data: AppData, now: Date = new Date()): Analyti
     const incDay = convert(v.derived.incomePerDay, c, data);
     totalCapital += cap;
     incomePerDay += incDay;
-    if (!v.asset.taxWithheldByBank) selfIncomePerDay += incDay;
+    if (!isPlatformTaxed(v.asset, v.instrument, now.getFullYear())) selfIncomePerDay += incDay;
     incomePerMonth += convert(v.derived.incomePerMonth, c, data);
     weightedRate += v.derived.currentRate * cap;
     if (!topInstrument || incDay > topInstrument.incomePerDay) {
@@ -758,15 +753,20 @@ export function analyticsSummary(data: AppData, now: Date = new Date()): Analyti
     return sum + convert(paid, a.currency, data);
   }, 0);
   const rate = data.params.taxRate / 100;
-  const taxYearSelf = calcTax(selfAnnual, data.params);
-  const taxYearWithheld = calcAssetTax(withheldAnnual, data.params, 0, true);
+  // С 2027 года: «удержит» — банки и площадки, «самому» — доплата по ФНС.
+  const agent = isAgentYear(now.getFullYear()) ? taxYearOf(data, now.getFullYear(), now).full : undefined;
+  const taxYearSelf = agent ? agent.toPay : calcTax(selfAnnual, data.params);
+  const taxYearWithheld = agent
+    ? agent.withheld + agent.platform.tax
+    : calcAssetTax(withheldAnnual, data.params, 0, true);
   const taxYear = taxYearSelf + taxYearWithheld;
   const taxAccruedSelf = year.totalTaxSelf;
   const taxAccruedWithheld = year.totalTaxWithheld;
   const taxAccrued = year.totalTaxWithLimit;
   // «Грязный» вариант (без лимита) — та же плоская ставка×доход методика,
   // что и в taxByInstrument, чтобы сумма списка сходилась с заголовком.
-  const taxYearSelfGross = selfAnnual * rate;
+  // С 2027 года список учитывает лимит сам, отдельный «грязный» вид не нужен.
+  const taxYearSelfGross = agent ? taxYearSelf : selfAnnual * rate;
   const taxYearGross = taxYearSelfGross + taxYearWithheld;
   const taxAccruedGross = year.totalTax;
   let topOrganization: AnalyticsSummary['topOrganization'];
@@ -1230,14 +1230,15 @@ export function payoutDetails(data: AppData, assetId: string, date: string): Pay
 
   const [a0, a1] = accrualSeries(v.asset, v.instrument, [periodStart, date]);
   const amount = Math.max(0, a1.accrued - a0.accrued);
-  const tax = amount * (data.params.taxRate / 100);
+  const rate = flatTaxRate(data, v.asset, v.instrument, parseLocal(date).getFullYear()) / 100;
+  const tax = amount * rate;
   const record = (v.asset.payouts ?? []).find((p) => p.date === date);
   return {
     assetId,
     date,
     periodStart,
     amount: record?.amount ?? amount,
-    tax: (record?.amount ?? amount) * (data.params.taxRate / 100),
+    tax: (record?.amount ?? amount) * rate,
     net: (record?.amount ?? amount) - tax,
     currency: v.asset.currency,
     record,
@@ -1288,14 +1289,14 @@ export interface AssetOutcome {
  * `view.derived` должен быть посчитан на нужную дату: для закрытого это
  * делает findAssetView (на дату закрытия).
  */
-export function assetOutcome(view: AssetView, params: AppData['params'], asOf: string): AssetOutcome {
-  const { asset, derived } = view;
-  const rate = params.taxRate / 100;
+export function assetOutcome(view: AssetView, data: AppData, asOf: string, now: Date = new Date()): AssetOutcome {
+  const { asset, instrument, derived } = view;
   const earned = derived.earnedSoFar ?? derived.accrued;
   const taxPaid = (asset.balanceAdjustments ?? []).reduce((sum, a) => sum + (a.taxWithheld ?? 0), 0);
-  const tax = Math.max(0, earned) * rate;
-  const withheld = !!asset.taxWithheldByBank;
-  const owedNow = Math.max(0, tax - taxPaid);
+  const asOfYear = parseInt(asOf.slice(0, 4), 10);
+  const { tax, platform } = lifeTax(view, data, earned, asOfYear, now);
+  const withheld = isPlatformTaxed(asset, instrument, asOfYear);
+  const owedNow = Math.max(0, platform - taxPaid);
 
   const outcome: AssetOutcome = {
     invested: derived.currentValue - earned,
@@ -1308,12 +1309,50 @@ export function assetOutcome(view: AssetView, params: AppData['params'], asOf: s
   };
 
   if (asset.endDate && derived.incomeTotalTerm !== undefined) {
-    const termTax = Math.max(0, derived.incomeTotalTerm) * rate;
+    const endYear = parseInt(asset.endDate.slice(0, 4), 10);
+    const term = lifeTax(view, data, derived.incomeTotalTerm, endYear, now, true);
     outcome.termIncome = derived.incomeTotalTerm;
-    outcome.termTax = termTax;
-    outcome.atMaturity = asset.amount + derived.incomeTotalTerm - (withheld ? Math.max(0, termTax - taxPaid) : 0);
+    outcome.termTax = term.tax;
+    outcome.atMaturity = asset.amount + derived.incomeTotalTerm
+      - (isPlatformTaxed(asset, instrument, endYear) ? Math.max(0, term.platform - taxPaid) : 0);
   }
   return outcome;
+}
+
+/**
+ * Налог с дохода актива по конец года `toYear`, в валюте актива. Выплаченное до
+ * 2027 года — плоско по ставке настроек, как раньше. Дальше по годам выплат: у
+ * банка доля актива в налоге года (taxYear), у площадки — 13% со всего.
+ * `platform` — та часть налога, которую удерживает площадка.
+ */
+function lifeTax(
+  { asset, instrument }: AssetView,
+  data: AppData,
+  income: number,
+  toYear: number,
+  now: Date,
+  /** Весь срок, а не «на сегодня»: у текущего года берём прогноз до конца. */
+  wholeTerm = false,
+): { tax: number; platform: number } {
+  const oldRate = data.params.taxRate / 100;
+  if (!isAgentYear(toYear)) {
+    const tax = Math.max(0, income) * oldRate;
+    return { tax, platform: asset.taxWithheldByBank ? tax : 0 };
+  }
+  const closed = assetClosedDate(data, asset);
+  const [paidOld] = paidIncomeSeries(asset, instrument, [`${AGENT_REGIME_FROM}-01-01`], closed);
+  const before = Math.min(Math.max(0, income), paidOld) * oldRate;
+  if (isPlatformTaxed(asset, instrument, toYear)) {
+    const after = (Math.max(0, income - paidOld) * FLAT_RATE) / 100;
+    return { tax: before + after, platform: (asset.taxWithheldByBank ? before : 0) + after };
+  }
+  let after = 0;
+  for (let y = AGENT_REGIME_FROM; y <= toYear; y++) {
+    const ty = taxYearOf(data, y, now);
+    const row = (wholeTerm || closed ? ty.full : ty.fact).byAsset.get(asset.id);
+    if (row) after += row.withheld + row.toPay;
+  }
+  return { tax: before + after * crossRate(data, data.settings.defaultCurrency, asset.currency), platform: 0 };
 }
 
 export interface IdleCapital {
@@ -1648,7 +1687,7 @@ export function monthlyIncomeForecast(data: AppData, year: number, month: number
       const capStepped = prev !== undefined && Math.abs(incomePerDay - prev) > 1e-9;
 
       if (isEndDay) {
-        const amount = calculate(asset, instrument, data.params, day).finalAmount ?? asset.amount;
+        const amount = calculate(asset, instrument, data.params, day, 0, taxContextFor(data, asset, day)).finalAmount ?? asset.amount;
         changes.push({
           assetId: asset.id, instrumentName: instrument.name, title: asset.title,
           typeId: instrument.typeId, color, currency: asset.currency, kind: 'end',
@@ -1685,6 +1724,11 @@ export function monthlyIncomeForecast(data: AppData, year: number, month: number
  * применялась бы 12 раз за год.
  */
 export function monthlyTaxForecast(data: AppData, year: number, month: number): number {
+  if (isAgentYear(year)) {
+    // Прирост налога года за месяц: и удержанного банками, и будущей доплаты.
+    const [before, after] = taxCurve(data, year, [new Date(year, month, 1), new Date(year, month + 1, 1)]);
+    return Math.max(0, after.tax + after.platform.tax - before.tax - before.platform.tax);
+  }
   const instrById = new Map(data.instruments.map((i) => [i.id, i]));
   const assets = data.assets.filter((a) => a.status === 'active');
   const monthStart = new Date(year, month, 1);
@@ -2025,51 +2069,6 @@ export function assetTimeline(
 
 export type HeroWindow = number | 'all' | 'year' | 'month';
 
-interface HistoryItem {
-  asset: Asset;
-  instrument: FinancialInstrument;
-  openDate: Date;
-  /** Дата РЕАЛЬНОГО закрытия (последний снапшот), не плановый endDate — null, если ещё активен. */
-  closedAt: Date | null;
-}
-
-/** Активы (любого статуса) + дата их реального открытия/закрытия — общая база
- *  для всех реконструкций «капитал/доход по дням из первичных данных». */
-function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-}
-
-function buildHistoryItems(data: AppData, now: Date): { items: HistoryItem[]; earliestOpen: number } {
-  const instrById = new Map(data.instruments.map((i) => [i.id, i]));
-  const closedAtById = new Map<string, string>();
-  for (const s of data.snapshots) {
-    const prev = closedAtById.get(s.assetId);
-    if (!prev || s.createdAt > prev) closedAtById.set(s.assetId, s.createdAt);
-  }
-
-  const items = data.assets
-    .map((asset): HistoryItem | null => {
-      const instrument = instrById.get(asset.instrumentId);
-      if (!instrument) return null;
-      const openDate = parseLocal(asset.openDate);
-      // Приоритет — фактическая дата закрытия, указанная пользователем. Снапшот
-      // (момент нажатия кнопки) остаётся фолбэком для старых записей, где поля
-      // ещё не было. Нормализуем к началу дня: закрытие — событие дня, а не
-      // «21:20», иначе актив доживал до конца своего последнего дня и на
-      // границе пересекался с новым, куда переложили те же деньги.
-      const closedRaw = asset.closedDate
-        ? parseLocal(asset.closedDate)
-        : new Date(closedAtById.get(asset.id) ?? now);
-      const closedAt = asset.status !== 'active' ? startOfDay(closedRaw) : null;
-      return { asset, instrument, openDate, closedAt };
-    })
-    .filter((x): x is HistoryItem => x !== null);
-
-  const opens = items.map((it) => it.openDate.getTime());
-  const earliestOpen = opens.length ? Math.min(...opens) : now.getTime();
-  return { items, earliestOpen };
-}
-
 /**
  * Начало периода: `days` число — скользящее окно N дней назад (напр. «Месяц» — 30);
  * `'year'` — КАЛЕНДАРНЫЙ год (1 января текущего года — сегодня), не диапазон
@@ -2230,14 +2229,13 @@ export interface MonthIncomeYear {
   totalTaxSelf: number;
 }
 
-export function monthlyIncomeHistory(data: AppData, year: number, now: Date = new Date()): MonthIncomeYear {
+export function monthlyIncomeHistory(source: AppData, year: number, now: Date = new Date()): MonthIncomeYear {
+  const data = dataForYear(source, year, now);
   const { items } = buildHistoryItems(data, now);
   const rate = data.params.taxRate / 100;
-  // Лимит именно этого года: у прошедших — по истории ключевой, как в годовом
-  // расчёте (computeTaxYearRecord), иначе прошлый год считался бы по нынешнему.
-  const limit = year < now.getFullYear() && !data.params.taxFreeLimitManual
-    ? taxFreeLimitForYear(data.keyRateHistory, year)
-    : data.params.taxFreeLimit;
+  // Лимит именно этого года (см. taxFreeLimitOf): прошлый год нельзя считать по нынешнему.
+  const limit = taxFreeLimitOf(data, year, now);
+  const agent = isAgentYear(year);
 
   const lastMonth = year === now.getFullYear() ? now.getMonth() : 11;
   const months: MonthIncomeRow[] = [];
@@ -2251,6 +2249,9 @@ export function monthlyIncomeHistory(data: AppData, year: number, now: Date = ne
   }
   const paidByItem = items.map(({ asset, instrument, closedAt }) =>
     paidIncomeSeries(asset, instrument, monthEdges, closedAt ?? undefined));
+
+  // С 2027 года налог месяца — разница соседних точек общего расчёта года.
+  const curve = agent ? taxCurve(data, year, monthEdges, now) : undefined;
 
   // Нарастающие итоги для раскладки лимита по месяцам.
   let cumSelf = 0;
@@ -2277,7 +2278,8 @@ export function monthlyIncomeHistory(data: AppData, year: number, now: Date = ne
     for (let k = 0; k < items.length; k++) {
       const { asset, instrument, openDate, closedAt } = items[k];
       const paidDelta = convert(Math.max(0, paidByItem[k][m + 1] - paidByItem[k][m]), asset.currency, data);
-      if (asset.taxWithheldByBank) paidWithheld += paidDelta;
+      const platform = isPlatformTaxed(asset, instrument, year);
+      if (platform) paidWithheld += paidDelta;
       else paidSelf += paidDelta;
       const assetEnd = closedAt && closedAt < end ? closedAt : end;
       if (assetEnd < start || openDate > assetEnd) continue;
@@ -2286,7 +2288,7 @@ export function monthlyIncomeHistory(data: AppData, year: number, now: Date = ne
       const a1 = calculate(asset, instrument, data.params, assetEnd, 0).accrued;
       const a0 = calculate(asset, instrument, data.params, from, 0).accrued;
       const delta = convert(a1 - a0, asset.currency, data);
-      if (asset.taxWithheldByBank) earnedWithheld += delta;
+      if (platform) earnedWithheld += delta;
       else earnedSelf += delta;
     }
 
@@ -2298,6 +2300,19 @@ export function monthlyIncomeHistory(data: AppData, year: number, now: Date = ne
     cumSelfTax = cumSelfTaxNow;
 
     const taxWithheld = paidWithheld * rate;
+    if (curve) {
+      const [a, b] = [curve[m], curve[m + 1]];
+      const withheld = b.withheld + b.platform.tax - a.withheld - a.platform.tax;
+      const self = b.toPay - a.toPay;
+      months.push({
+        month: m, earned,
+        // Лимит уже учтён везде, «налог без льготы» с 2027 года не показываем.
+        tax: withheld + self, taxWithLimit: withheld + self,
+        taxWithheld: withheld, taxSelf: self, taxSelfFlat: self,
+        earnedSelf, paidSelf, paidWithheld, assets: alive,
+      });
+      continue;
+    }
     months.push({
       month: m,
       earned,
@@ -2447,6 +2462,28 @@ function keyRateAt(history: KeyRatePoint[], at: string): number {
  * максимальной ключевой ставке года (не текущей!), чтобы не «плыл» задним числом.
  */
 export function computeTaxYearRecord(data: AppData, year: number): TaxYearRecord {
+  // С 2027 года — тем же расчётом, что и все экраны (taxCurve), только без демо.
+  if (isAgentYear(year)) {
+    const real = {
+      ...data,
+      assets: data.assets.filter((a) => !a.isDemo),
+      taxYearRecords: data.taxYearRecords.filter((r) => r.year !== year),
+    };
+    const [p] = taxCurve(real, year, [`${year + 1}-01-01`]);
+    return {
+      id: uid('taxyr-'),
+      year,
+      createdAt: new Date().toISOString(),
+      // Лимит года — по ставкам ПРЕДЫДУЩЕГО (см. taxFreeLimitForYear).
+      keyRateUsed: maxKeyRateForYear(data.keyRateHistory, year - 1),
+      taxFreeLimit: p.limit,
+      taxableIncome: p.paid + p.platform.income,
+      taxDue: p.tax + p.platform.tax,
+      taxWithheld: p.withheld + p.platform.tax,
+      taxToPaySelf: p.toPay,
+      frozen: frozenYearParams(data),
+    };
+  }
   const jan1 = `${year}-01-01`;
   // Конец года — 1 января СЛЕДУЮЩЕГО: accrued на дату не включает сам этот
   // день, и с «31 декабря» последний день года терялся (на 10 млн под 18% —
@@ -2475,7 +2512,7 @@ export function computeTaxYearRecord(data: AppData, year: number): TaxYearRecord
   }
 
   const keyRateUsed = maxKeyRateForYear(data.keyRateHistory, year);
-  const taxFreeLimit = taxFreeLimitForYear(data.keyRateHistory, year);
+  const taxFreeLimit = taxFreeLimitOf(data, year, new Date(year + 1, 0, 1));
   const taxableIncome = withheldIncome + selfIncome;
   // Лимит года — льгота только для «доплатить самому»; «удержит банк» считается
   // отдельно и плоско (свой правовой режим, см. calcAssetTax), не пропорцией.
@@ -2496,6 +2533,7 @@ export function computeTaxYearRecord(data: AppData, year: number): TaxYearRecord
     taxDue,
     taxWithheld,
     taxToPaySelf,
+    frozen: frozenYearParams(data),
   };
 }
 
