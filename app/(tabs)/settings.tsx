@@ -14,7 +14,8 @@ import type { CurrencyCode } from '@/domain/types';
 import { tokens } from '@/theme';
 import { CURRENCY_SYMBOL, formatMoney, formatPercent } from '@/format';
 import { formatDateFull } from '@/format/date';
-import { exportData, importData } from '@/backup/backup';
+import { exportData, exportRescue, pickBackup, restoreLogos } from '@/backup/backup';
+import type { ParsedBackup } from '@/backup/format';
 import { repository, type RescueCopy } from '@/storage/repository';
 import { t } from '@/i18n';
 import { useUpdateBadge } from '@/update/useUpdate';
@@ -30,7 +31,7 @@ const CUR_NAME: Record<CurrencyCode, string> = {
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { data, updateSettings, replaceAll, hasDemo, deleteDemoData, reseedDemo } = useData();
+  const { data, reload, updateSettings, replaceAll, hasDemo, deleteDemoData, reseedDemo } = useData();
   const version = Constants.expoConfig?.version ?? '—';
   // Тихая проверка обновлений (не чаще раза в 6 ч) — точка на строке «О приложении»,
   // чтобы про новую версию узнавать самому, а не заходить и жать кнопку наугад.
@@ -78,13 +79,17 @@ export default function SettingsScreen() {
             try {
               const parsed = JSON.parse(rescue.raw) as Parameters<typeof replaceAll>[0];
               await replaceAll(parsed);
+              await reload();
               // Копию убираем только после успешной записи — если разбор упал,
               // она должна остаться на месте и дать попробовать ещё раз.
               await repository.dropRescue();
               setRescue(null);
               appAlert('Готово', 'Данные восстановлены.');
             } catch {
-              appAlert('Ошибка', 'Копия не читается. Не удаляй её — выгрузи экспортом и пришли разработчику.');
+              appAlert('Копия не читается', 'Она останется в приложении. Выгрузи её файлом и пришли разработчику.', [
+                { text: 'Закрыть', style: 'cancel' },
+                { text: 'Выгрузить', onPress: () => void exportRescue(rescue.raw).catch(() => {}) },
+              ]);
             }
           },
         },
@@ -92,24 +97,35 @@ export default function SettingsScreen() {
     );
   };
 
-  const doImport = () => {
-    appAlert('Импорт из файла', 'Текущие данные будут заменены содержимым выбранного файла. Продолжить?', [
-      { text: t.common.cancel, style: 'cancel' },
-      {
-        text: 'Выбрать файл',
-        onPress: async () => {
-          try {
-            const incoming = await importData();
-            if (incoming) {
-              await replaceAll(incoming);
-              appAlert('Готово', 'Данные импортированы.');
-            }
-          } catch (e) {
-            appAlert('Ошибка', e instanceof Error ? e.message : 'Не удалось импортировать.');
-          }
-        },
-      },
-    ]);
+  const applyImport = async (backup: ParsedBackup) => {
+    try {
+      await replaceAll(await restoreLogos(backup));
+      // Дальше тот же путь, что при запуске: лого банков, налоговые годы, свежие курсы.
+      await reload();
+      appAlert('Готово', 'Данные импортированы.');
+    } catch {
+      appAlert('Ошибка', 'Не удалось импортировать.');
+    }
+  };
+
+  // Сначала файл, потом вопрос: так видно, ЧТО именно заменит текущие данные.
+  const doImport = async () => {
+    try {
+      const backup = await pickBackup();
+      if (!backup) return;
+      const from = backup.exportedAt ? `Копия от ${formatDateFull(backup.exportedAt)}. ` : '';
+      const count = (d: typeof data) => d.assets.filter((a) => !a.isDemo).length;
+      appAlert(
+        'Заменить данные?',
+        `${from}Активов в файле: ${count(backup.data)}, сейчас в приложении: ${count(data)}. Текущие данные будут заменены.`,
+        [
+          { text: t.common.cancel, style: 'cancel' },
+          { text: 'Заменить', onPress: () => void applyImport(backup) },
+        ],
+      );
+    } catch (e) {
+      appAlert('Ошибка', e instanceof Error ? e.message : 'Не удалось прочитать файл.');
+    }
   };
 
   return (

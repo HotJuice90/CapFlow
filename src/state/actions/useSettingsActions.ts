@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import type { AppData } from '@/storage/types';
 import { emptyAppData } from '@/storage/types';
+import { migrate } from '@/storage/migrate';
 import { buildDemoData } from '@/data/seed';
 import type { Persist } from './persist';
 
@@ -69,15 +70,9 @@ export function useSettingsActions(persist: Persist): SettingsActions {
 
   const replaceAll = useCallback(
     async (incoming: AppData) => {
-      const base = emptyAppData();
-      const merged: AppData = {
-        ...base,
-        ...incoming,
-        params: { ...base.params, ...incoming.params },
-        settings: { ...base.settings, ...incoming.settings },
-        rates: { ...base.rates, ...incoming.rates },
-        ratesUpdatedAt: incoming.ratesUpdatedAt ?? null,
-      };
+      // Через миграцию, как при запуске: иначе старая копия до перезапуска
+      // считалась бы по-другому, чем после него.
+      const merged = migrate({ ...emptyAppData(), ...incoming, seededDemo: true });
       await persist(() => merged);
     },
     [persist],
