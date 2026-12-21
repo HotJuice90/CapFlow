@@ -29,3 +29,10 @@ export function formatPercentSigned(value: number, decimals = 2): string {
     : String(rounded).replace('.', ',');
   return `${sign}${body}%`;
 }
+
+/** Одна ставка или разброс ступеней: «15%», «13–15%». */
+export function formatRates(rates: number[]): string {
+  const min = Math.min(...rates);
+  const max = Math.max(...rates);
+  return min === max ? formatPercent(max) : `${formatPercent(min).replace('%', '')}–${formatPercent(max)}`;
+}

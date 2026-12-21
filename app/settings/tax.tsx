@@ -3,33 +3,58 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
+import { Card } from '@/components/Card';
+import { NumberField, Segmented } from '@/components/form/fields';
 import { ScreenBackground } from '@/components/ScreenBackground';
 import { boxShadow } from '@/theme/shadow';
+import { AGENT_REGIME_FROM, FLAT_RATE, isAgentYear, SECOND_BRACKET_FROM } from '@/calc';
 import { useData } from '@/state/DataContext';
-import { tokens, font, hexToRgba } from '@/theme';
-import { formatMoney, formatPercent } from '@/format';
-import { taxFreeLimitForYear } from '@/rates/keyRate';
+import { effectiveRate } from '@/state/selectors';
+import { taxYear } from '@/state/taxYear';
+import { tokens, font, hexToRgba, textRole } from '@/theme';
+import { formatMoney, formatPercent, formatRates } from '@/format';
+import { limitBaseYear, maxKeyRateForYear, taxFreeLimitForYear } from '@/rates/keyRate';
+import { tapBuzz } from '@/lib/haptics';
+
+/** Последний год, где ставку и лимит можно задать руками. */
+const MANUAL_YEAR = AGENT_REGIME_FROM - 1;
 
 export default function TaxScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { data, updateParams } = useData();
   const cur = data.settings.defaultCurrency;
-
-  // Лимит по закону для текущего года — из истории ключевой ставки.
-  const legalLimit = useMemo(
-    () => taxFreeLimitForYear(data.keyRateHistory, new Date().getFullYear()),
-    [data.keyRateHistory],
-  );
-  const manual = data.params.taxFreeLimitManual === true;
+  const { params } = data;
+  const money = (v: number) => formatMoney(v, { currency: cur, kopecks: 'hide' });
 
   const now = new Date();
   const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-  const years = useMemo(
-    () => [...data.taxYearRecords].sort((a, b) => b.year - a.year),
-    [data.taxYearRecords],
-  );
+  // ── С 2027 года ставку и лимит приложение знает само, вопрос один — про доход.
+  const ruleYear = Math.max(AGENT_REGIME_FROM, now.getFullYear());
+  const ty = useMemo(() => taxYear(data, ruleYear), [data, ruleYear]);
+  const high = params.incomeOver24 ?? params.taxRate > FLAT_RATE;
+  // Зарплата, с которой вместе с процентами набегает 2,4 млн.
+  const baseRub = ty.full.base * effectiveRate(data, cur);
+  const salaryFrom = Math.floor((SECOND_BRACKET_FROM - baseRub) / 12 / 1000) * 1000;
+  const basis = params.otherIncome?.basis ?? 'monthNet';
+  const limitKeyRate = maxKeyRateForYear(data.keyRateHistory, limitBaseYear(ruleYear));
+
+  // ── 2026 год: прежние ставка и лимит. После срока уплаты за него — свёрнуто.
+  const legalLimit = useMemo(() => taxFreeLimitForYear(data.keyRateHistory, MANUAL_YEAR), [data.keyRateHistory]);
+  const manual = params.taxFreeLimitManual === true;
+  const [oldOpen, setOldOpen] = useState(todayIso <= `${AGENT_REGIME_FROM}-12-01`);
+  // Поле держит свой текст: после «Вернуть по закону» его надо пересоздать.
+  const [limitKey, setLimitKey] = useState(0);
+
+  // Суммы закрытых лет — из активов, а не из записи: правка ставки 2026 года или
+  // вклад задним числом должны быть видны сразу. Демо-активы в историю не идут.
+  const years = useMemo(() => {
+    const real = data.assets.some((a) => a.isDemo) ? { ...data, assets: data.assets.filter((a) => !a.isDemo) } : data;
+    return [...data.taxYearRecords]
+      .sort((a, b) => b.year - a.year)
+      .map((r) => ({ id: r.id, year: r.year, keyRate: r.keyRateUsed, p: taxYear(real, r.year).full }));
+  }, [data]);
 
   return (
     <ScreenBackground>
@@ -47,81 +72,146 @@ export default function TaxScreen() {
           </View>
         </View>
 
-        <View style={styles.list}>
-          <TaxRow
-            label="Ставка налога"
-            hint="НДФЛ на доход от вкладов"
-            value={data.params.taxRate}
-            suffix="%"
-            onChange={(v) => void updateParams({ taxRate: v })}
+        <Text style={[styles.section, styles.sectionFirst]}>{ruleYear} год</Text>
+        <Card>
+          <Text style={styles.question}>Доход за год вместе с процентами больше 2,4 млн ₽?</Text>
+          <Text style={styles.questionHint}>
+            {salaryFrom > 0
+              ? `Это зарплата примерно от ${formatMoney(salaryFrom, { currency: 'RUB', kopecks: 'hide' })} в месяц до налога`
+              : 'Одни проценты за год уже больше этой суммы'}
+          </Text>
+          <Segmented
+            value={high ? 'yes' : 'no'}
+            options={[{ label: 'Нет', value: 'no' }, { label: 'Да', value: 'yes' }]}
+            onChange={(v) => { tapBuzz(); void updateParams({ incomeOver24: v === 'yes' }); }}
           />
-          <TaxRow
-            label="Необлагаемый лимит"
-            hint={manual ? 'Задан вручную' : 'Считается по ключевой ставке'}
-            value={data.params.taxFreeLimit}
-            suffix="₽"
-            onChange={(v) => void updateParams({ taxFreeLimit: v, taxFreeLimitManual: true })}
+          {high ? (
+            <View style={styles.income}>
+              <NumberField
+                label="Доход кроме процентов"
+                hint="Можно не заполнять, тогда считаем по 15%"
+                value={params.otherIncome?.amount || undefined}
+                suffix="₽"
+                grouped
+                onChange={(v) => void updateParams({ otherIncome: v ? { amount: v, basis } : undefined })}
+              />
+              <Segmented
+                value={basis}
+                options={[{ label: 'В месяц на руки', value: 'monthNet' }, { label: 'За год до налога', value: 'yearGross' }]}
+                onChange={(v) => { tapBuzz(); void updateParams({ otherIncome: { amount: params.otherIncome?.amount ?? 0, basis: v } }); }}
+              />
+            </View>
+          ) : null}
+          <View style={styles.factSep} />
+          <Fact label="Ставка на проценты" value={formatRates(ty.rates)} />
+          <Fact
+            label={`Лимит на ${ruleYear} год`}
+            value={`${ty.limitEstimated ? '~ ' : ''}${money(ty.full.limit)}`}
+            hint={`1 млн ₽ × ${formatPercent(limitKeyRate)}, максимум ключевой за ${limitBaseYear(ruleYear)} год`}
           />
-        </View>
-
+        </Card>
         <Text style={styles.footnote}>
-          Доход сверх лимита облагается налогом. По Налоговому кодексу лимит = 1 млн ₽ × максимальная ключевая ставка на 1-е число месяца в году.
-          {manual ? ' Сейчас значение задано вручную и за ставкой не следует.' : ' Пересчитывается сам при изменении ключевой ставки.'}
+          Доход нужен только для расчёта ставки. Он хранится на телефоне и попадает в файл экспорта.
         </Text>
 
-        {/* Возврат к закону нужен именно кнопкой: молча перетирать введённое
-            человеком число нельзя, а оставлять его навсегда — значит дать ему
-            устареть при следующей смене ставки ЦБ. */}
-        {manual && Math.round(legalLimit) !== Math.round(data.params.taxFreeLimit) ? (
-          <Pressable
-            style={styles.legalBtn}
-            onPress={() => void updateParams({ taxFreeLimit: legalLimit, taxFreeLimitManual: false })}
-          >
-            <MaterialIcons name="auto-fix-high" size={18} color={tokens.accent.base} />
-            <Text style={styles.legalBtnText}>
-              Вернуть по закону — {formatMoney(legalLimit, { currency: cur, kopecks: 'hide' })}
+        <Pressable style={styles.sectionRow} onPress={() => { tapBuzz(); setOldOpen((v) => !v); }}>
+          <Text style={styles.sectionInline}>{MANUAL_YEAR} год</Text>
+          <MaterialIcons name={oldOpen ? 'expand-less' : 'expand-more'} size={22} color={tokens.text.tertiary} />
+        </Pressable>
+        {oldOpen ? (
+          <>
+            <View style={styles.list}>
+              <TaxRow
+                label="Ставка налога"
+                hint="НДФЛ на доход от вкладов"
+                value={params.taxRate}
+                suffix="%"
+                onChange={(v) => void updateParams({ taxRate: v })}
+              />
+              <TaxRow
+                key={limitKey}
+                label="Необлагаемый лимит"
+                hint={manual ? 'Задан вручную' : 'Считается по ключевой ставке'}
+                value={params.taxFreeLimit}
+                suffix="₽"
+                onChange={(v) => void updateParams({ taxFreeLimit: v, taxFreeLimitManual: true })}
+              />
+            </View>
+
+            {/* Возврат к закону нужен именно кнопкой: молча перетирать введённое
+                человеком число нельзя. */}
+            {manual ? (
+              <Pressable
+                style={styles.legalBtn}
+                onPress={() => {
+                  void updateParams({ taxFreeLimit: legalLimit, taxFreeLimitManual: false });
+                  setLimitKey((k) => k + 1);
+                }}
+              >
+                <MaterialIcons name="auto-fix-high" size={18} color={tokens.accent.base} />
+                <Text style={styles.legalBtnText}>Вернуть по закону — {money(legalLimit)}</Text>
+              </Pressable>
+            ) : null}
+            <Text style={styles.footnote}>
+              Действует для процентов, выплаченных до 31 декабря {MANUAL_YEAR}. С {AGENT_REGIME_FROM} года ставка и лимит считаются сами.
             </Text>
-          </Pressable>
+          </>
         ) : null}
 
         {years.length > 0 ? (
           <>
             <Text style={styles.section}>История по годам</Text>
             <View style={styles.list}>
-              {years.map((y) => (
-                <View key={y.id} style={styles.yearRow}>
-                  <View style={styles.yearHeader}>
-                    <Text style={styles.yearLabel}>{y.year}</Text>
-                    <Text style={styles.yearHint}>лимит {formatMoney(y.taxFreeLimit, { currency: cur, kopecks: 'hide' })} · ключевая {formatPercent(y.keyRateUsed)}</Text>
-                  </View>
-                  <View style={styles.yearStats}>
-                    <YearStat label="Доход за год" value={formatMoney(y.taxableIncome, { currency: cur, kopecks: 'hide' })} />
-                    <YearStat label="Налог всего" value={formatMoney(y.taxDue, { currency: cur, kopecks: 'hide' })} />
-                  </View>
-                  {y.taxDue > 0 ? (
-                    <View style={styles.yearStats}>
-                      <YearStat label="Удержал банк" value={formatMoney(y.taxWithheld, { currency: cur, kopecks: 'hide' })} />
-                      <YearStat label="Доплатить самому" value={formatMoney(y.taxToPaySelf, { currency: cur, kopecks: 'hide' })} accent={y.taxToPaySelf > 0} />
+              {years.map(({ id, year, keyRate, p }) => {
+                const withheld = p.withheld + p.platform.tax;
+                const tax = p.tax + p.platform.tax;
+                return (
+                  <View key={id} style={styles.yearRow}>
+                    <View style={styles.yearHeader}>
+                      <Text style={styles.yearLabel}>{year}</Text>
+                      <Text style={styles.yearHint}>лимит {money(p.limit)} · ключевая {formatPercent(keyRate)}</Text>
                     </View>
-                  ) : null}
-                  {/* Срок — по НК: налог по уведомлению ФНС платится до 1 декабря
-                      следующего года. Показываем, только пока он не прошёл:
-                      для старых лет это уже история, а не напоминание. */}
-                  {y.taxToPaySelf > 0 && todayIso <= `${y.year + 1}-12-01` ? (
-                    <Text style={styles.deadline}>
-                      Уплатить до 1 декабря {y.year + 1} — ФНС пришлёт уведомление
-                    </Text>
-                  ) : null}
-                </View>
-              ))}
+                    <View style={styles.yearStats}>
+                      <YearStat label="Выплачено за год" value={money(p.paid + p.platform.income)} />
+                      <YearStat label="Налог всего" value={money(tax)} />
+                    </View>
+                    {tax >= 1 ? (
+                      <View style={styles.yearStats}>
+                        <YearStat label={isAgentYear(year) ? 'Удержал банк' : 'Удержала площадка'} value={money(withheld)} />
+                        <YearStat label="Доплатить самому" value={money(p.toPay)} accent={p.toPay >= 1} />
+                      </View>
+                    ) : null}
+                    {/* Срок показываем, только пока он не прошёл: для старых лет
+                        это уже история, а не напоминание. */}
+                    {p.toPay >= 1 && todayIso <= `${year + 1}-12-01` ? (
+                      <Text style={styles.deadline}>
+                        Уплатить до 1 декабря {year + 1} — ФНС пришлёт уведомление
+                      </Text>
+                    ) : null}
+                  </View>
+                );
+              })}
             </View>
             <Text style={styles.footnote}>
-              Фиксируется один раз, когда год уже закончился — не пересчитывается задним числом. Разбивка «удержал банк / доплатить самому» — оценка по флагу актива, не официальный расчёт ФНС.
+              Считается по твоим активам. Это оценка, а не официальный расчёт ФНС.
             </Text>
           </>
         ) : null}
       </ScrollView>
     </ScreenBackground>
+  );
+}
+
+/** Значение, которое приложение знает само, — только чтение. */
+function Fact({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <View style={styles.fact}>
+      <View style={styles.factLeft}>
+        <Text style={styles.factLabel}>{label}</Text>
+        {hint ? <Text style={styles.factHint}>{hint}</Text> : null}
+      </View>
+      <Text style={styles.factValue}>{value}</Text>
+    </View>
   );
 }
 
@@ -182,6 +272,22 @@ const styles = StyleSheet.create({
   backBtn: { width: 24 },
   headerTitle: { flex: 1, fontFamily: font.semibold, fontSize: tokens.typography.header, color: tokens.text.primary, letterSpacing: -0.24 },
 
+  sectionFirst: { marginTop: 0 },
+  sectionRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginTop: 40, marginBottom: 14, paddingLeft: 8,
+  },
+  sectionInline: { ...textRole.sectionTitle },
+  question: { ...textRole.rowTitle, lineHeight: 20 },
+  questionHint: { ...textRole.rowSubtitle, lineHeight: 16, marginTop: 4, marginBottom: tokens.spacing.md },
+  income: { marginTop: tokens.spacing.lg },
+  factSep: { height: 1, backgroundColor: tokens.surface.hairline, marginTop: tokens.spacing.lg },
+  fact: { flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.md, marginTop: tokens.spacing.lg },
+  factLeft: { flex: 1, minWidth: 0 },
+  factLabel: { ...textRole.rowTitle },
+  factHint: { ...textRole.rowSubtitle, lineHeight: 16, marginTop: 4 },
+  factValue: { ...textRole.statValue, color: tokens.text.primary },
+
   list: { gap: 8 },
   row: {
     flexDirection: 'row',
@@ -219,7 +325,7 @@ const styles = StyleSheet.create({
     fontFamily: font.medium,
     fontSize: tokens.typography.hint,
     lineHeight: tokens.typography.hint + 3,
-    color: tokens.semantic.warning,
+    color: tokens.value.tax,
     marginTop: tokens.spacing.sm,
   },
   footnote: {
@@ -231,14 +337,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: tokens.spacing.tight,
   },
 
-  section: {
-    fontFamily: font.semibold,
-    fontSize: 20,
-    color: tokens.text.primary,
-    letterSpacing: -0.2,
-    marginTop: tokens.spacing.xl,
-    marginBottom: tokens.spacing.md,
-  },
+  section: { ...textRole.sectionTitle, marginTop: 40, marginBottom: 14, paddingLeft: 8 },
   yearRow: {
     borderRadius: 20,
     paddingHorizontal: 16,
@@ -253,5 +352,5 @@ const styles = StyleSheet.create({
   yearStats: { flexDirection: 'row', gap: 16 },
   statLabel: { fontFamily: font.regular, fontSize: tokens.typography.hint, color: hexToRgba(tokens.text.primary, 0.4) },
   statValue: { fontFamily: font.semibold, fontSize: tokens.typography.labelLg, color: tokens.text.primary, marginTop: 2 },
-  statValueAccent: { color: tokens.semantic.negative },
+  statValueAccent: { color: tokens.value.tax },
 });

@@ -1,11 +1,16 @@
 import React, { useMemo } from 'react';
-import { StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { OrgLogo } from '@/components/BankLogo';
+import { isAgentYear } from '@/calc';
 import { useData } from '@/state/DataContext';
 import { analyticsSummary } from '@/state/selectors';
+import { bankTaxRows, taxYear } from '@/state/taxYear';
 import { limitEta, limitEtaRow, limitEtaUntil } from '@/lib/taxLimit';
-import { tokens, font, hexToRgba } from '@/theme';
-import { formatMoney, formatPercent } from '@/format';
+import { tokens, font, hexToRgba, textRole } from '@/theme';
+import { formatMoney, formatPercent, formatRates } from '@/format';
 
 /**
  * Разбивка блока «Необлагаемый лимит» (тап по карточке на главной).
@@ -16,6 +21,141 @@ import { formatMoney, formatPercent } from '@/format';
  * строка стояла внутри фактического столбика — он не сходился с итогом.
  */
 export default function TaxBreakdown() {
+  const insets = useSafeAreaInsets();
+  const { year: yearParam } = useLocalSearchParams<{ year?: string }>();
+  const nowYear = new Date().getFullYear();
+  const asked = parseInt(yearParam ?? '', 10);
+  const year = Number.isFinite(asked) && asked <= nowYear ? asked : nowYear;
+  return (
+    <View style={st.sheet}>
+      <StatusBar barStyle="dark-content" />
+      <View style={st.grabber} />
+      {/* nestedScrollEnabled обязателен в formSheet на Android (см. balance-adjust). */}
+      <ScrollView
+        nestedScrollEnabled
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: insets.bottom + tokens.spacing.lg }}
+      >
+        {isAgentYear(year) || year < nowYear ? <YearCalc year={year} /> : <CurrentOldYear />}
+      </ScrollView>
+    </View>
+  );
+}
+
+/**
+ * Год по шагам: от процентов до доплаты. Для 2027+ и для любого закрытого года.
+ * Все числа — taxYear, поэтому совпадают с главной, аналитикой и историей.
+ */
+function YearCalc({ year }: { year: number }) {
+  const { data } = useData();
+  const s = useMemo(() => analyticsSummary(data), [data]);
+  const ty = useMemo(() => taxYear(data, year), [data, year]);
+  const cur = data.settings.defaultCurrency;
+  const money = (v: number) => formatMoney(v, { currency: cur, kopecks: 'hide' });
+
+  const current = year === new Date().getFullYear();
+  const p = current ? ty.fact : ty.full;
+  const banks = useMemo(() => bankTaxRows(data, p), [data, p]);
+  const over = p.paid > p.limit;
+  const remain = Math.max(0, p.limit - p.paid);
+  const eta = current ? limitEta(remain, s.selfIncomePerDay, over) : null;
+  const owes = p.toPay >= 1;
+  const due = `до 1 декабря ${year + 1}`;
+  const highRate = Math.max(...ty.rates) > 13;
+
+  // Почему вообще есть доплата, если банки удержали: двойной лимит, ступень или оба.
+  const why = ty.agent && owes
+    ? [
+        banks.length > 1 ? 'Каждый банк видит только свои проценты и вычитает лимит целиком. ФНС сложит всё и вычтет его один раз.' : null,
+        highRate ? 'Банк не знает о других твоих доходах и берёт налог по меньшей ставке. Разницу досчитает ФНС.' : null,
+      ].filter(Boolean).join(' ')
+    : '';
+
+  return (
+    <>
+      <Text style={st.title}>Налог на проценты</Text>
+      <Text style={st.subtitle}>{current ? `С 1 января ${year} года по сегодня` : `За ${year} год`}</Text>
+
+      <View style={[st.panel, { backgroundColor: hexToRgba(tokens.accent.base, 0.05) }]}>
+        <Text style={st.heroLabel}>
+          {!over ? (current ? 'Осталось без налога' : 'Налога нет') : owes ? `${current ? '~ ' : ''}Доплатить ${due}` : `Налог за ${year} год`}
+        </Text>
+        <Text style={[st.hero, over && { color: tokens.value.tax }]} numberOfLines={1} adjustsFontSizeToFit>
+          {money(!over ? (current ? remain : 0) : owes ? p.toPay : p.withheld)}
+        </Text>
+        {eta ? <Text style={st.heroHint}>{limitEtaUntil(eta)}</Text> : null}
+        {over && !owes && ty.agent ? <Text style={st.heroHint}>Всё удержали банки, доплачивать не нужно</Text> : null}
+      </View>
+
+      <Panel tint={tokens.accent.base} icon="calculator-variant-outline" title="Как посчитали" column>
+        <Step label={ty.agent ? 'Проценты по всем банкам' : 'Проценты за год'} value={money(p.paid)} />
+        <Step label={`Лимит на ${year} год`} value={`− ${money(p.limit)}`} />
+        <Step label="Облагается" value={money(p.base)} strong />
+        <Step label={`Налог ${formatRates(ty.rates)}`} value={money(p.tax)} />
+        {ty.agent ? <Step label="Удержали банки" value={p.withheld >= 0.5 ? `− ${money(p.withheld)}` : money(0)} /> : null}
+        <Step label={`${current ? '~ ' : ''}Доплатить ${due}`} value={money(p.toPay)} strong />
+        {why ? <Text style={[st.note, st.why]}>{why}</Text> : null}
+        {!ty.agent && owes ? <Text style={[st.note, st.why]}>ФНС пришлёт уведомление.</Text> : null}
+      </Panel>
+
+      {ty.agent && banks.length > 0 ? (
+        <Panel tint={tokens.value.tax} icon="bank-outline" title="По банкам" column>
+          {banks.map((b, i) => (
+            <View key={b.id} style={[st.bankRow, i > 0 && st.bankSep]}>
+              <OrgLogo color={b.org?.color ?? tokens.accent.base} logo={b.org?.logo} imageUri={b.org?.customImageUri} size={26} radius={8} />
+              <View style={st.bankName}>
+                <Text style={st.bankTitle} numberOfLines={1}>{b.name}</Text>
+                <Text style={st.colLabel} numberOfLines={1}>выплатил {money(b.paid)}</Text>
+              </View>
+              <Text style={st.bankValue} numberOfLines={1}>удержал {money(b.withheld)}</Text>
+            </View>
+          ))}
+        </Panel>
+      ) : null}
+
+      {current ? (
+        <Panel tint={tokens.semantic.warning} icon="calendar-month-outline" title="Прогноз на конец года">
+          <Col label="~ налог" value={money(ty.full.tax)} />
+          <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.semantic.warning, 0.2) }]} />
+          <Col label="~ удержат банки" value={money(ty.full.withheld)} />
+          <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.semantic.warning, 0.2) }]} />
+          <Col label="~ доплатить" value={money(ty.full.toPay)} />
+        </Panel>
+      ) : null}
+
+      {ty.full.platform.tax >= 1 ? (
+        <Panel tint={tokens.category.dfa} icon="certificate-outline" title={ty.agent ? 'ЦФА и купоны: налог без лимита' : 'Налог удержала площадка (не входит в лимит)'}>
+          {current ? (
+            <>
+              <Col label="Налог на сегодня" value={money(p.platform.tax)} />
+              <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.category.dfa, 0.18) }]} />
+              <Col label="~ за год" value={money(ty.full.platform.tax)} />
+            </>
+          ) : (
+            <>
+              <Col label="Доход" value={money(p.platform.income)} />
+              <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.category.dfa, 0.18) }]} />
+              <Col label="Налог" value={money(p.platform.tax)} />
+            </>
+          )}
+        </Panel>
+      ) : null}
+    </>
+  );
+}
+
+/** Шаг расчёта: подпись слева, число справа. */
+function Step({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <View style={st.step}>
+      <Text style={[st.stepLabel, strong && st.stepStrong]} numberOfLines={1}>{label}</Text>
+      <Text style={[st.stepValue, strong && st.stepStrong]} numberOfLines={1}>{value}</Text>
+    </View>
+  );
+}
+
+/** Текущий год по старым правилам (до 2026 включительно). */
+function CurrentOldYear() {
   const { data } = useData();
   const s = useMemo(() => analyticsSummary(data), [data]);
   const cur = data.settings.defaultCurrency;
@@ -33,9 +173,7 @@ export default function TaxBreakdown() {
   const hasForecast = !!etaRow || overYear > 0.5;
 
   return (
-    <View style={st.sheet}>
-      <StatusBar barStyle="dark-content" />
-      <View style={st.grabber} />
+    <>
       <Text style={st.title}>Необлагаемый лимит</Text>
       <Text style={st.subtitle}>Лимит на процентный доход в {year} году</Text>
 
@@ -97,7 +235,7 @@ export default function TaxBreakdown() {
           удерживают автоматически при выводе.
         </Text>
       </Panel>
-    </View>
+    </>
   );
 }
 
@@ -150,7 +288,7 @@ function Col({
 }
 
 const st = StyleSheet.create({
-  sheet: { backgroundColor: tokens.surface.white, paddingHorizontal: tokens.spacing.sheet, paddingTop: 8, paddingBottom: 28 },
+  sheet: { flex: 1, backgroundColor: tokens.surface.white, paddingHorizontal: tokens.spacing.sheet, paddingTop: 8 },
   grabber: { width: 40, height: 4, borderRadius: tokens.radius.grabber, backgroundColor: '#E5E8EE', alignSelf: 'center', marginBottom: 14 },
   title: { fontFamily: font.semibold, fontSize: 20, lineHeight: 22, letterSpacing: -0.2, color: tokens.text.primary },
   subtitle: { fontSize: tokens.typography.label, lineHeight: 17, color: tokens.text.tertiary, marginTop: 4, marginBottom: tokens.spacing.lg },
@@ -172,6 +310,17 @@ const st = StyleSheet.create({
   colValue: { fontSize: 17, lineHeight: 21, fontWeight: '600', color: tokens.text.primary, marginTop: 3 },
   colValueSmall: { fontSize: 15, lineHeight: 19 },
   colNote: { fontSize: 12, lineHeight: 15, color: tokens.text.tertiary, marginTop: 4 },
+
+  step: { flexDirection: 'row', justifyContent: 'space-between', gap: tokens.spacing.md, paddingVertical: 5 },
+  stepLabel: { ...textRole.rowTitle, fontFamily: font.regular, color: tokens.text.secondary, flexShrink: 1 },
+  stepValue: { ...textRole.rowTitle },
+  stepStrong: { fontFamily: font.semibold, color: tokens.text.primary },
+  why: { marginTop: tokens.spacing.sm },
+  bankRow: { flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.md, paddingVertical: tokens.spacing.tight },
+  bankSep: { borderTopWidth: 1, borderTopColor: tokens.surface.hairline },
+  bankName: { flex: 1, minWidth: 0 },
+  bankTitle: { ...textRole.rowTitle },
+  bankValue: { ...textRole.rowTitle },
 
   note: { fontSize: 13, lineHeight: 18, color: tokens.text.secondary },
 });

@@ -4,7 +4,7 @@ import {
   analyticsSummary, assetOutcome, buildAssetViews, computeTaxYearRecord, findAssetView,
   monthlyIncomeHistory, monthlyTaxForecast, taxByInstrument, taxByOrganization,
 } from './selectors';
-import { taxFreeLimitOf, taxYear, type TaxPoint } from './taxYear';
+import { assetTaxRows, bankTaxRows, taxFreeLimitOf, taxImpact, taxYear, type TaxPoint } from './taxYear';
 
 const org = (id: string): Organization => ({ id, name: `Банк ${id}`, type: 'Банк', color: '#000000' });
 const deposit = (orgId: string): FinancialInstrument => ({
@@ -258,4 +258,49 @@ test('2021–2022: проценты по вкладам не облагаютс�
   const { full } = taxYear(make([old]), 2022, mid);
   expect(full.paid).toBeGreaterThan(160_000);
   expect(full.tax).toBe(0);
+});
+
+describe('строки для экранов', () => {
+  test('по банкам: порядок, суммы, площадка отдельно', () => {
+    const data = make([
+      paying('1', 'A', 100_000), paying('2', 'B', 300_000), paying('3', 'B', 80_000, { instrumentId: 'bond' }),
+    ]);
+    const { full } = taxYear(data, 2027, mid);
+    const banks = bankTaxRows(data, full);
+    expect(banks.map((r) => r.id)).toEqual(['B', 'A']);
+    expect(banks[0].paid).toBeCloseTo(300_000, 4);
+    expect(banks.reduce((s, r) => s + r.withheld, 0)).toBeCloseTo(full.withheld, 4);
+    const all = bankTaxRows(data, full, true);
+    expect(all[0].paid).toBeCloseTo(380_000, 4);
+    expect(all.reduce((s, r) => s + r.withheld, 0)).toBeCloseTo(full.withheld + full.platform.tax, 4);
+  });
+
+  test('карточка: вклад через Новый год — только 2027; до выплаты «удержит», после — «удержал»', () => {
+    const a: Asset = {
+      id: 'x', instrumentId: 'd-A', amount: 10_000_000, currency: 'RUB', rate: 18,
+      openDate: '2026-07-01', endDate: '2027-02-01', status: 'active', payoutPeriod: 'monthly',
+    };
+    const data = make([a]);
+    const [row, ...rest] = assetTaxRows(data, a, deposit('A'), undefined, new Date(2026, 11, 21));
+    expect(rest).toHaveLength(0);
+    expect(row).toMatchObject({ year: 2027, platform: false, done: false, limitEstimated: false });
+    expect(row.withheld).toBeCloseTo(taxYear(data, 2027, mid).full.withheld, 2);
+    expect(assetTaxRows(data, a, deposit('A'), undefined, mid)[0].done).toBe(true);
+  });
+
+  test('карточка: вклад целиком в 2026 строк нового режима не даёт', () => {
+    const a = paying('1', 'A', 100_000, { openDate: '2026-01-10', endDate: '2026-12-10' });
+    expect(assetTaxRows(make([a]), a, deposit('A'), undefined, mid)).toEqual([]);
+  });
+
+  test('форма: налог нового вклада — прирост, а при правке актив заменяется', () => {
+    const first = paying('1', 'A', 100_000);
+    const data = make([first]);
+    // Лимит уже занят на 100 000: из новых 100 000 облагаются 40 000.
+    expect(taxImpact(data, paying('new', 'B', 100_000), deposit('B'), mid).tax).toBeCloseTo(5_200, 2);
+    expect(taxImpact(data, paying('1', 'A', 200_000), deposit('A'), mid).tax).toBeCloseTo(5_200, 2);
+    const bondImpact = taxImpact(data, paying('new', 'B', 100_000, { instrumentId: 'bond' }), bond, mid);
+    expect(bondImpact.tax).toBeCloseTo(13_000, 2);
+    expect(bondImpact.paid).toBeCloseTo(100_000, 2);
+  });
 });

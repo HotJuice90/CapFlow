@@ -48,7 +48,8 @@ import {
 } from '@/state/selectors';
 import type { CurrencyCode, Organization } from '@/domain/types';
 import { tokens, font, hexToRgba, rowText } from '@/theme';
-import { formatMoney, formatPercent, formatPercentSigned } from '@/format';
+import { formatMoney, formatPercent, formatPercentSigned, formatRates } from '@/format';
+import { bankTaxRows, taxYear } from '@/state/taxYear';
 import { t } from '@/i18n';
 
 // Иконка по типу инструмента — та же пара, что и в AssetRow.
@@ -116,6 +117,15 @@ export default function AnalyticsScreen() {
   // Закрытые активы выносим из основного списка: они не действуют, а место
   // занимают наравне с работающими — и без пометки читались как обычные.
   const isAssetsTab = taxTab === 'assets';
+  // С 2027 года у площадки значимо, сколько она удержала, а не «налог по ставке».
+  const ty = useMemo(() => taxYear(data, new Date().getFullYear()), [data]);
+  const bankRows = useMemo(() => (ty.agent ? bankTaxRows(data, ty.fact, true) : []), [data, ty]);
+  const showBankRows = ty.agent && !isAssetsTab;
+  const yearPaid = ty.full.paid + ty.full.platform.income;
+  // Доля дохода, уходящая в налог: до 2027 — плоская ставка, дальше — как есть.
+  const taxShare = ty.agent
+    ? (yearPaid > 0 ? (ty.full.tax + ty.full.platform.tax) / yearPaid : 0)
+    : data.params.taxRate / 100;
   const taxRows = isAssetsTab ? taxAssetRows.filter((r) => !r.closed) : taxOrgRows;
   const closedTaxRows = isAssetsTab ? taxAssetRows.filter((r) => r.closed) : [];
   const closedTaxTotal = closedTaxRows.reduce((sum, r) => sum + r.tax, 0);
@@ -230,7 +240,7 @@ export default function AnalyticsScreen() {
   if (summary.totalCapital > 0) {
     effTiles.push({
       key: 'netRate', icon: 'verified', color: tokens.semantic.positive,
-      label: 'Чистая\nставка', value: formatPercent(summary.avgRate * (1 - data.params.taxRate / 100)),
+      label: 'Чистая\nставка', value: formatPercent(summary.avgRate * (1 - taxShare)),
       valueColor: tokens.semantic.positive,
     });
   }
@@ -599,10 +609,10 @@ export default function AnalyticsScreen() {
                 по стране/года), тап ведёт к источнику. */}
             <Text style={styles.section}>Налоги (НДФЛ)</Text>
             <View style={styles.taxCard}>
-              {/* Вся карточка считает БЕЗ необлагаемого лимита: он портфельный и
+              {/* До 2027 года карточка считает БЕЗ необлагаемого лимита: он портфельный и
                   по активам не раскладывается, поэтому иначе шапка и список
                   мерили бы разное. Подпись одна на весь блок. */}
-              <Text style={styles.taxListHint}>Без учёта необлагаемого лимита</Text>
+              {ty.agent ? null : <Text style={styles.taxListHint}>Без учёта необлагаемого лимита</Text>}
 
               {/* Одно доминирующее число — факт: это единственная величина,
                   по которой пользователь действует (сколько уже реально
@@ -621,7 +631,7 @@ export default function AnalyticsScreen() {
                   <Text style={styles.taxValue}>{formatMoney(summary.taxAccruedGross, { currency: cur })}</Text>
                 </View>
                 <Pressable style={styles.taxRatePill} onPress={() => { tapBuzz(); router.push('/settings/tax'); }}>
-                  <Text style={styles.taxRatePillText}>{formatPercent(data.params.taxRate)}</Text>
+                  <Text style={styles.taxRatePillText}>{formatRates(ty.rates)}</Text>
                   <MaterialIcons name="chevron-right" size={14} color={tokens.category.dfa} />
                 </Pressable>
               </View>
@@ -664,7 +674,7 @@ export default function AnalyticsScreen() {
                   </View>
                   <View style={styles.taxTileDivider} />
                   <View style={styles.taxTileCol}>
-                    <Text style={styles.taxTileLabel}>Отложить самому</Text>
+                    <Text style={styles.taxTileLabel}>Доплатить самому</Text>
                     <Text style={styles.taxTileValue}>{formatMoney(Math.max(0, summary.taxAccruedGross - summary.taxAccruedWithheld), { currency: cur, kopecks: 'hide' })}</Text>
                     <Text style={styles.taxTileForecast}>к концу года ~ {formatMoney(summary.taxYearSelfGross, { currency: cur, kopecks: 'hide' })}</Text>
                   </View>
@@ -688,7 +698,31 @@ export default function AnalyticsScreen() {
                       <Text style={[styles.taxTabSegmentText, active && styles.taxTabSegmentTextActive]}>{seg.label}</Text>
                     )}
                   />
-                  {taxRows.map((r, i) => {
+                  {showBankRows ? (
+                    bankRows.length > 0 ? bankRows.map((r, i) => (
+                      <View key={r.id}>
+                        {i > 0 ? <View style={styles.taxByInstrumentSep} /> : null}
+                        <Pressable
+                          style={({ pressed }) => [styles.taxByInstrumentRow, pressed && styles.taxRowPressed]}
+                          disabled={!r.org}
+                          onPress={() => { tapBuzz(); router.push(`/catalog/organization?id=${r.id}`); }}
+                        >
+                          <OrgLogo
+                            color={r.org?.color ?? tokens.accent.base}
+                            logo={r.org?.logo}
+                            imageUri={r.org?.customImageUri}
+                            size={34}
+                            radius={tokens.radius.sm}
+                          />
+                          <Text style={styles.taxByInstrumentName} numberOfLines={1}>{r.name}</Text>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text style={styles.taxByInstrumentValue}>удержано {formatMoney(r.withheld, { currency: cur, kopecks: 'hide' })}</Text>
+                            <Text style={styles.taxByInstrumentSubValue}>выплачено {formatMoney(r.paid, { currency: cur, kopecks: 'hide' })}</Text>
+                          </View>
+                        </Pressable>
+                      </View>
+                    )) : <Text style={styles.taxEmpty}>В этом году выплат ещё не было</Text>
+                  ) : taxRows.map((r, i) => {
                     const primary = r.taxToDate ?? r.tax;
                     const secondary = r.taxToDate !== undefined ? r.tax : undefined;
                     return (
@@ -1309,6 +1343,7 @@ const styles = StyleSheet.create({
   taxByInstrumentValueRow: { flexDirection: 'row', alignItems: 'center' },
   taxFixedLock: { marginRight: 6 },
   taxByInstrumentValue: { fontSize: tokens.typography.body, lineHeight: 18, fontFamily: font.semibold, color: tokens.text.primary, letterSpacing: -0.16 },
+  taxEmpty: { fontSize: tokens.typography.hint, lineHeight: 14, fontFamily: font.regular, color: tokens.text.tertiary, textAlign: 'center', paddingVertical: tokens.spacing.lg },
   taxByInstrumentSubValue: { fontSize: tokens.typography.hint, lineHeight: 14, fontFamily: font.regular, color: tokens.text.tertiary, letterSpacing: -0.12, marginTop: 4 },
   taxByInstrumentSep: { height: 1, backgroundColor: tokens.surface.hairline, marginVertical: 10 },
   // Сетка плиток-статов — сознательно другой паттерн, чем построчные списки

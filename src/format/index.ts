@@ -1,4 +1,4 @@
 export { formatMoney, CURRENCY_SYMBOL, setAbbreviateMillionsDefault, setKopecksDefault } from './money';
 export type { MoneyOptions, KopecksMode } from './money';
-export { formatPercent, formatPercentSigned } from './percent';
+export { formatPercent, formatPercentSigned, formatRates } from './percent';
 export { formatDateShort, formatDateFull, pluralDays } from './date';

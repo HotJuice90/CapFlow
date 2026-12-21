@@ -9,7 +9,8 @@ import { Toggle } from '@/components/Toggle';
 import { useData } from '@/state/DataContext';
 import { assetTimeline, findAssetView } from '@/state/selectors';
 import { appAlert } from '@/lib/dialog';
-import { calcAssetTax } from '@/calc';
+import { isAgentYear, isPlatformTaxed } from '@/calc';
+import { flatTaxRate } from '@/state/taxYear';
 import { guessWithdrawalKind } from '@/calc/engine';
 import type { BalanceAdjustment, CurrencyCode } from '@/domain/types';
 import { tokens, font, hexToRgba } from '@/theme';
@@ -109,11 +110,19 @@ export default function BalanceAdjustSheet() {
   // долю накопленного дохода, приходящуюся на снимаемую сумму, пропорционально
   // (та же методология, что и «удержит банк / доплатить самому» на главном экране).
   // Только placeholder — это оценка через нашу модель, не факт из банка.
+  // С 2027 года обычный банк удерживает при выплате процентов, а не при снятии,
+  // поэтому поле остаётся только у площадок.
+  const opYear = parseInt(date.slice(0, 4), 10);
+  const platform = isPlatformTaxed(asset, view.instrument, opYear);
+  const showTaxField = !isAgentYear(opYear) || platform;
+  const tax = showTaxField ? taxWithheld : undefined;
   const profitShare =
-    asset.taxWithheldByBank && direction === 'withdraw' && delta && displayBalance > 0
+    platform && direction === 'withdraw' && delta && displayBalance > 0
       ? (delta / displayBalance) * derived.accrued
       : undefined;
-  const suggestedTax = profitShare !== undefined ? calcAssetTax(profitShare, data.params, 0, true) : undefined;
+  const suggestedTax = profitShare !== undefined
+    ? (Math.max(0, profitShare) * flatTaxRate(data, asset, view.instrument, opYear)) / 100
+    : undefined;
 
   // Тип снятия по умолчанию — по привычке пользователя: проценты снимаются «с
   // хвостом», тело — ровными тысячами (см. guessWithdrawalKind). Процентов на
@@ -148,7 +157,7 @@ export default function BalanceAdjustSheet() {
       amount: newBalance,
       comment: comment.trim() || undefined,
       isCorrection: isCorrection || undefined,
-      taxWithheld: !isCorrection && direction === 'withdraw' ? taxWithheld : undefined,
+      taxWithheld: !isCorrection && direction === 'withdraw' ? tax : undefined,
       kind: isCorrection ? undefined : direction === 'withdraw' ? withdrawKind : 'body',
     };
     await updateAsset({
@@ -160,7 +169,7 @@ export default function BalanceAdjustSheet() {
     // пришло именно столько). Исправления не трогают кошелёк: это не движение
     // денег, а правка модели под факт банка.
     if (!isCorrection && fundFromFree && delta) {
-      const free = direction === 'topup' ? -delta : Math.max(0, delta - (taxWithheld ?? 0));
+      const free = direction === 'topup' ? -delta : Math.max(0, delta - (tax ?? 0));
       if (free !== 0) {
         await addFreeCapitalEntry({
           id: uid('fce-'),
@@ -287,9 +296,9 @@ export default function BalanceAdjustSheet() {
                 </Text>
               </>
             ) : null}
-            {direction === 'withdraw' ? (
+            {direction === 'withdraw' && showTaxField ? (
               <NumberField
-                label="Из них налог (если банк удержал сам)"
+                label={platform ? 'Из них налог (удержала площадка)' : 'Из них налог (если банк удержал сам)'}
                 value={taxWithheld}
                 onChange={setTaxWithheld}
                 grouped
@@ -323,7 +332,7 @@ export default function BalanceAdjustSheet() {
                   ? freeBalanceInCurrency > 0
                     ? `Доступно: ${formatMoney(freeBalanceInCurrency, { currency: cur })}`
                     : 'Нет свободных денег в этой валюте — баланс уйдёт в минус'
-                  : `Зачислим ${formatMoney(Math.max(0, (delta ?? 0) - (taxWithheld ?? 0)), { currency: cur })}${taxWithheld ? ' — за вычетом налога' : ''}`}
+                  : `Зачислим ${formatMoney(Math.max(0, (delta ?? 0) - (tax ?? 0)), { currency: cur })}${tax ? ' — за вычетом налога' : ''}`}
               </Text>
             ) : null}
           </>

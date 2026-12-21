@@ -37,7 +37,8 @@ import {
 } from '@/components/form/fields';
 import { useData } from '@/state/DataContext';
 import { appAlert } from '@/lib/dialog';
-import { calculate, diffDays } from '@/calc';
+import { calculate, diffDays, isAgentYear } from '@/calc';
+import { taxImpact } from '@/state/taxYear';
 import { openDatePicker } from '@/lib/datePicker';
 import type {
   Asset,
@@ -369,6 +370,9 @@ export default function AssetFormScreen() {
   const effectiveCapitalization: CapitalizationMode = showCapitalizationChoice ? capitalization : 'none';
   // Капитализация без периода начисления бессмысленна — период становится обязательным.
   const needsPayout = effectiveCapitalization === 'capitalize';
+  // Облигации и ЦФА всегда на площадке, спрашивать нечего (см. isPlatformTaxed).
+  const alwaysPlatform = effectiveTypeId === 'bond' || effectiveTypeId === 'dfa';
+  const onPlatform = alwaysPlatform || taxWithheldByBank;
 
   // Живой предрасчёт: для нового продукта собираем черновик инструмента на лету.
   const previewInstrument: FinancialInstrument | undefined = existingInstrument ?? (productChosen
@@ -387,10 +391,21 @@ export default function AssetFormScreen() {
       endDate: isTerm ? endDate : undefined,
       capitalization: effectiveCapitalization, payoutPeriod,
       status: 'active',
+      taxWithheldByBank: onPlatform,
       ...(hasTier ? { rateCapAmount, rateAboveCap } : {}),
     };
-    return calculate(draft, previewInstrument, data.params);
-  }, [previewInstrument, amount, rate, openDate, endDate, currency, effectiveCapitalization, payoutPeriod, isTerm, data.params, editing?.id, hasTier, rateCapAmount, rateAboveCap]);
+    const base = calculate(draft, previewInstrument, data.params);
+    const nowYear = new Date().getFullYear();
+    const lastYear = draft.endDate ? parseInt(draft.endDate.slice(0, 4), 10) : nowYear;
+    // Пустой или ошибочный срок не считаем: иначе цикл по годам ушёл бы вразнос.
+    if (!isAgentYear(lastYear) || lastYear > nowYear + 50 || (draft.endDate && draft.endDate <= openDate)) {
+      return { ...base, taxPeriod: '' };
+    }
+    // С 2027 года — насколько вырастет налог всего портфеля от этого актива.
+    const { tax, paid } = taxImpact(data, draft, previewInstrument);
+    const income = base.incomeTotalTerm ?? paid;
+    return { ...base, tax, net: income - tax, taxPeriod: draft.endDate ? '' : ` за ${nowYear}` };
+  }, [previewInstrument, amount, rate, openDate, endDate, currency, effectiveCapitalization, payoutPeriod, isTerm, data, editing?.id, hasTier, rateCapAmount, rateAboveCap, onPlatform]);
 
   /**
    * Открыть актив задним числом можно, «наперёд» — нет: до дня открытия он
@@ -538,7 +553,7 @@ export default function AssetFormScreen() {
       capitalization: effectiveCapitalization, payoutPeriod,
       status: editing?.status ?? 'active',
       isDemo: editing?.isDemo,
-      taxWithheldByBank,
+      taxWithheldByBank: onPlatform,
       // Ступенька сохраняется только целиком: половина пары молча считалась бы
       // как её отсутствие, а в форме выглядела бы заданной.
       rateCapAmount: hasTier && rateCapAmount ? rateCapAmount : undefined,
@@ -1025,12 +1040,15 @@ export default function AssetFormScreen() {
                   onChange={(v) => setPayoutPeriod(v as PayoutPeriod)}
                   hint={needsPayout ? 'Нужен для капитализации — без него не посчитать начисление' : undefined}
                 />
-                <ToggleRow
-                  label="Налог удерживает банк"
-                  value={taxWithheldByBank}
-                  onChange={setTaxWithheldByBank}
-                  style={{ marginBottom: tokens.spacing.lg }}
-                />
+                {alwaysPlatform ? null : (
+                  <ToggleRow
+                    label="Это ЦФА или брокерский продукт"
+                    hint="Налог удержат со всего дохода, лимит не действует"
+                    value={taxWithheldByBank}
+                    onChange={setTaxWithheldByBank}
+                    style={{ marginBottom: tokens.spacing.lg }}
+                  />
+                )}
                 <TextField
                   label="Заметка (необязательно)"
                   value={title}
@@ -1061,9 +1079,9 @@ export default function AssetFormScreen() {
                     <Sep />
                   </>
                 ) : null}
-                <PreviewRow label="Налог (оценка)" value={formatMoney(preview.tax, { currency })} />
+                <PreviewRow label={`Налог${preview.taxPeriod} (оценка)`} value={formatMoney(preview.tax, { currency })} />
                 <Sep />
-                <PreviewRow label="Чистыми" value={formatMoney(preview.net, { currency })} />
+                <PreviewRow label={`Чистыми${preview.taxPeriod}`} value={formatMoney(preview.net, { currency })} />
                 <Sep />
                 <PreviewRow
                   label="Премия к ключевой"
@@ -1090,18 +1108,25 @@ export default function AssetFormScreen() {
 
 function ToggleRow({
   label,
+  hint,
   value,
   onChange,
   style,
 }: {
   label: string;
+  hint?: string;
   value: boolean;
   onChange: (v: boolean) => void;
   style?: StyleProp<ViewStyle>;
 }) {
   return (
     <View style={[styles.toggleRow, style]}>
-      <Text style={styles.toggleLabel}>{label}</Text>
+      {hint ? (
+        <View style={styles.toggleText}>
+          <Text style={styles.toggleLabel}>{label}</Text>
+          <Text style={styles.toggleHint}>{hint}</Text>
+        </View>
+      ) : <Text style={styles.toggleLabel}>{label}</Text>}
       <Toggle value={value} onChange={onChange} />
     </View>
   );
@@ -1329,6 +1354,8 @@ const styles = StyleSheet.create({
     marginBottom: tokens.spacing.sm,
   },
 
+  toggleText: { flex: 1, paddingRight: tokens.spacing.md },
+  toggleHint: { fontSize: tokens.typography.micro, color: tokens.text.tertiary, marginTop: 4 },
   previewRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

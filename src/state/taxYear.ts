@@ -1,11 +1,11 @@
-import type { Asset, CurrencyCode, FinancialInstrument, TaxYearRecord } from '@/domain/types';
+import type { Asset, CurrencyCode, FinancialInstrument, Organization, TaxYearRecord } from '@/domain/types';
 import {
-  bankWithheld, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, interestTax, isAgentYear, isPlatformTaxed,
-  marginalRate, ndflRatesBetween, otherIncomeOf, paidIncomeSeries, type TaxYearsContext,
+  AGENT_REGIME_FROM, bankWithheld, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, interestTax, isAgentYear, isPlatformTaxed,
+  marginalRate, ndflRatesBetween, otherIncomeOf, paidIncomeSeries, parseLocal, type TaxYearsContext,
 } from '@/calc';
 import type { AppData } from '@/storage/types';
 import { isLimitEstimated, taxFreeLimitForYear } from '@/rates/keyRate';
-import { buildHistoryItems, effectiveRate } from './base';
+import { buildHistoryItems, crossRate, effectiveRate, startOfDay } from './base';
 
 /**
  * Налог календарного года — ЕДИНСТВЕННЫЙ источник чисел с 2027 года: главная,
@@ -266,4 +266,109 @@ export function taxYear(data: AppData, year: number, now: Date = new Date()): Ta
   };
   byKey.set(key, built);
   return built;
+}
+
+export interface BankTaxRow {
+  id: string;
+  name: string;
+  org?: Organization;
+  paid: number;
+  withheld: number;
+}
+
+/** Кто сколько выплатил и удержал, по убыванию выплат. `withPlatforms` добавляет
+ *  к банкам площадки с ЦФА и купонами. */
+export function bankTaxRows(data: AppData, point: TaxPoint, withPlatforms = false): BankTaxRow[] {
+  const sums = new Map([...point.byOrg].map(([id, v]) => [id, { ...v }]));
+  if (withPlatforms) {
+    const orgOf = new Map(data.instruments.map((i) => [i.id, i.organizationId]));
+    for (const asset of data.assets) {
+      const row = point.byAsset.get(asset.id);
+      const orgId = orgOf.get(asset.instrumentId);
+      if (!row?.platform || !orgId) continue;
+      const sum = sums.get(orgId) ?? { paid: 0, withheld: 0 };
+      sums.set(orgId, { paid: sum.paid + row.paid, withheld: sum.withheld + row.withheld });
+    }
+  }
+  const orgs = new Map(data.organizations.map((o) => [o.id, o]));
+  return [...sums]
+    .filter(([, v]) => v.paid >= 0.5)
+    .map(([id, v]) => ({ id, name: orgs.get(id)?.name ?? 'Удалённая площадка', org: orgs.get(id), ...v }))
+    .sort((a, b) => b.paid - a.paid);
+}
+
+export interface AssetTaxRow {
+  year: number;
+  /** В валюте актива. */
+  withheld: number;
+  toPay: number;
+  platform: boolean;
+  /** Выплат в этом году больше не будет — это уже факт. */
+  done: boolean;
+  limitEstimated: boolean;
+}
+
+/**
+ * Налог актива по годам выплат, с 2027 года. У срочного и закрытого — все годы
+ * целиком, у бессрочного — только текущий и только по сегодня.
+ */
+export function assetTaxRows(
+  data: AppData,
+  asset: Asset,
+  instrument: FinancialInstrument,
+  closedIso?: string,
+  now: Date = new Date(),
+): AssetTaxRow[] {
+  const nowYear = now.getFullYear();
+  const lastIso = closedIso ?? asset.endDate;
+  const from = lastIso ? AGENT_REGIME_FROM : nowYear;
+  const to = lastIso ? parseInt(lastIso.slice(0, 4), 10) : nowYear;
+  const toAsset = crossRate(data, data.settings.defaultCurrency, asset.currency);
+  const rows: AssetTaxRow[] = [];
+  for (let year = from; year <= to; year++) {
+    if (!isAgentYear(year)) continue;
+    const ty = taxYear(data, year, now);
+    const row = (lastIso ? ty.full : ty.fact).byAsset.get(asset.id);
+    if (lastIso && !(row && row.paid >= 0.5)) continue;
+    rows.push({
+      year,
+      withheld: (row?.withheld ?? 0) * toAsset,
+      toPay: (row?.toPay ?? 0) * toAsset,
+      platform: isPlatformTaxed(asset, instrument, year),
+      done: !!closedIso || !lastIso || year < nowYear || parseLocal(lastIso) < startOfDay(now),
+      limitEstimated: ty.limitEstimated,
+    });
+  }
+  return rows;
+}
+
+/**
+ * Насколько вырастет налог, если добавить (или заменить) актив: налог года с ним
+ * минус налог без него, по всем годам выплат. Так учтены и занятый лимит, и
+ * ступень. У бессрочного — за текущий год. Суммы в валюте актива.
+ */
+export function taxImpact(
+  data: AppData,
+  draft: Asset,
+  instrument: FinancialInstrument,
+  now: Date = new Date(),
+): { tax: number; paid: number } {
+  const without: AppData = { ...data, assets: data.assets.filter((a) => a.id !== draft.id) };
+  const withDraft: AppData = {
+    ...without,
+    instruments: [...data.instruments.filter((i) => i.id !== instrument.id), instrument],
+    assets: [...without.assets, draft],
+  };
+  const from = draft.endDate ? parseInt(draft.openDate.slice(0, 4), 10) : now.getFullYear();
+  const to = draft.endDate ? parseInt(draft.endDate.slice(0, 4), 10) : now.getFullYear();
+  let tax = 0;
+  let paid = 0;
+  for (let year = from; year <= to; year++) {
+    const a = taxYear(withDraft, year, now).full;
+    const b = taxYear(without, year, now).full;
+    tax += a.tax + a.platform.tax - b.tax - b.platform.tax;
+    paid += a.byAsset.get(draft.id)?.paid ?? 0;
+  }
+  const toAsset = crossRate(data, data.settings.defaultCurrency, draft.currency);
+  return { tax: tax * toAsset, paid: paid * toAsset };
 }

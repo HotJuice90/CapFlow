@@ -16,13 +16,14 @@ import { SkylineBars } from '@/components/SkylineBars';
 import { DepositChart, type DepositChartPoint } from '@/components/DepositChart';
 import { useData } from '@/state/DataContext';
 import { assetClosedDate, assetOutcome, assetValueSeries, assetTimeline, findAssetView, type AssetTimelineEntry } from '@/state/selectors';
+import { assetTaxRows, type AssetTaxRow } from '@/state/taxYear';
 import { findBank } from '@/domain/banks';
 import type { Asset, CurrencyCode, FinancialInstrument } from '@/domain/types';
 import { tokens, hexToRgba } from '@/theme';
 import { boxShadow } from '@/theme/shadow';
 import { formatMoney, formatPercent, formatPercentSigned } from '@/format';
 import { formatDateShort, formatDateTiny, pluralDays } from '@/format/date';
-import { accrualSeries, calculate, diffDays, payoutBoundaryDates } from '@/calc';
+import { AGENT_REGIME_FROM, accrualSeries, calculate, diffDays, isAgentYear, payoutBoundaryDates } from '@/calc';
 import { uid } from '@/utils/id';
 import { successBuzz, tapBuzz, warnBuzz } from '@/lib/haptics';
 import { openPayoutSheet } from '@/lib/payoutSheet';
@@ -82,10 +83,16 @@ export default function AssetScreen() {
   // архив и диалог закрытия считали их каждый по-своему и расходились.
   // Годовые сегменты — есть только у срочного, срок которого выходит за год.
   const yearSegs = view?.derived.yearSegments;
+  // Налог с 2027 года — по годам: что удержит банк и доля в общей доплате.
+  const taxRows = useMemo(
+    () => (view ? assetTaxRows(data, view.asset, view.instrument, closedIso) : []),
+    [view, data, closedIso],
+  );
   const outcome = useMemo(
     () => (view ? assetOutcome(view, data, closedIso ?? todayIso()) : undefined),
     [view, data, closedIso],
   );
+  const oldTax = Math.max(0, (outcome?.tax ?? 0) - taxRows.reduce((sum, r) => sum + r.withheld + r.toPay, 0));
   // Закрытие — такое же событие жизни актива, как открытие, и в истории его
   // не хватало. Сумма — та, что вернулась на счёт (см. assetOutcome).
   const timeline = useMemo<AssetTimelineEntry[]>(
@@ -517,20 +524,20 @@ export default function AssetScreen() {
             ) : null}
 
             {isTerm && yearSegs ? (
-              yearSegs.map((seg, i) => (
+              yearSegs.filter((seg) => !isAgentYear(seg.year)).map((seg, i) => (
                 <TaxLine
                   key={seg.year}
                   amount={formatMoney(seg.tax ?? 0, { currency: cur, kopecks: 'hide' })}
                   approx
                   period={`за ${seg.year}`}
                   who={
-                    (outcome.withheld ? 'удержит площадка' : 'по уведомлению ФНС')
+                    (asset.taxWithheldByBank ? 'удержит площадка' : 'по уведомлению ФНС')
                     + (seg.limitByCurrentRate ? ' · ~ по текущей ставке' : '')
                   }
                   extra={i === 0 && outcome.taxPaid > 0 ? `Уже удержано ${formatMoney(outcome.taxPaid, { currency: cur, kopecks: 'hide' })}` : undefined}
                 />
               ))
-            ) : (
+            ) : taxRows.length > 0 ? null : (
             <TaxLine
               amount={formatMoney(
                 isTerm && outcome.termTax !== undefined ? outcome.termTax : Math.max(0, outcome.tax - outcome.taxPaid),
@@ -544,6 +551,11 @@ export default function AssetScreen() {
               extra={outcome.taxPaid > 0 ? `Уже удержано ${formatMoney(outcome.taxPaid, { currency: cur, kopecks: 'hide' })}` : undefined}
             />
             )}
+            <AgentTaxLines
+              rows={taxRows}
+              currency={cur}
+              paid={yearSegs?.some((seg) => !isAgentYear(seg.year)) ? 0 : outcome.taxPaid}
+            />
           </Card>
         ) : null}
 
@@ -591,11 +603,16 @@ export default function AssetScreen() {
               />
             </View>
 
-            <TaxLine
-              amount={formatMoney(outcome.tax, { currency: cur, kopecks: 'hide' })}
-              period="за срок"
-              who={outcome.withheld ? 'удержан площадкой' : 'по уведомлению ФНС'}
-            />
+            {/* Вклад, который платил и до, и после Нового 2027 года: старые годы
+                одной строкой, новые — по годам. */}
+            {taxRows.length === 0 || oldTax >= 1 ? (
+              <TaxLine
+                amount={formatMoney(oldTax, { currency: cur, kopecks: 'hide' })}
+                period={taxRows.length === 0 ? 'за срок' : `до ${AGENT_REGIME_FROM} года`}
+                who={asset.taxWithheldByBank ? 'удержан площадкой' : 'по уведомлению ФНС'}
+              />
+            ) : null}
+            <AgentTaxLines rows={taxRows} currency={cur} paid={0} />
 
           </Card>
         ) : null}
@@ -919,14 +936,52 @@ function Triangle({ color }: { color: string }) {
   );
 }
 
+/** Налог лет с 2027-го: удержание банка и, если есть, доля в доплате ФНС. */
+function AgentTaxLines({ rows, currency, paid }: { rows: AssetTaxRow[]; currency: CurrencyCode; paid: number }) {
+  const money = (v: number) => formatMoney(v, { currency, kopecks: 'hide' });
+  return (
+    <>
+      {rows.map((r, i) => {
+        const holder = r.platform ? 'площадка' : 'банк';
+        const verb = r.done ? (r.platform ? 'удержала' : 'удержал') : 'удержит';
+        const free = !r.platform && r.withheld < 1 && r.toPay < 1;
+        const hint = !r.done && r.limitEstimated && !r.platform ? ' · ~ по текущей ставке' : '';
+        return (
+          <React.Fragment key={r.year}>
+            {free || r.withheld >= 1 || r.platform ? (
+              <TaxLine
+                amount={money(r.withheld)}
+                approx={!r.done}
+                period={`за ${r.year}`}
+                who={(free ? 'в пределах лимита' : `${verb} ${holder}`) + hint}
+                extra={i === 0 && paid > 0 ? `Уже удержано ${money(paid)}` : undefined}
+              />
+            ) : null}
+            {r.toPay >= 1 ? (
+              <TaxLine
+                title={`Доплата за ${r.year}`}
+                amount={money(r.toPay)}
+                approx
+                who={`доля в общей доплате до 1 декабря ${r.year + 1}`}
+              />
+            ) : null}
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+}
+
 /** Налог — строкой с иконкой: сумма и КТО платит, а не предложением оранжевым текстом. */
 function TaxLine({
+  title,
   amount,
   who,
   approx,
   period,
   extra,
 }: {
+  title?: string;
   amount: string;
   who: string;
   approx?: boolean;
@@ -943,7 +998,7 @@ function TaxLine({
         <MaterialCommunityIcons name="percent" size={13} color={tokens.value.tax} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.taxTitle} numberOfLines={1}>Налог{period ? ` ${period}` : ''}</Text>
+        <Text style={styles.taxTitle} numberOfLines={1}>{title ?? `Налог${period ? ` ${period}` : ''}`}</Text>
         <Text style={styles.taxWho} numberOfLines={1}>{who}</Text>
         {extra ? <Text style={styles.taxExtra}>{extra}</Text> : null}
       </View>

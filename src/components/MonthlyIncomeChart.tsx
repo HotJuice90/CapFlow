@@ -114,7 +114,7 @@ export function MonthlyIncomeChart({
           <Text style={[styles.totalValue, { color: tokens.semantic.warning }]} numberOfLines={1}>
             {formatMoney(data.totalTaxSelf, { currency, kopecks: 'hide' })}
           </Text>
-          <Text style={styles.totalLabel}>Отложить самому</Text>
+          <Text style={styles.totalLabel}>Доплатить самому</Text>
         </View>
       </View>
 
@@ -229,14 +229,14 @@ export function MonthlyIncomeChart({
                 <Text
                   style={[
                     styles.detailValue,
-                    { color: row.taxSelf > 0.5 ? tokens.semantic.warning : tokens.text.primary },
+                    { color: row.taxSelf > 0.5 ? tokens.value.tax : tokens.text.primary },
                   ]}
                   numberOfLines={1}
                 >
                   {formatMoney(row.taxSelf, { currency, kopecks: 'hide' })}
                 </Text>
               </View>
-              <Text style={styles.detailLabel}>Отложить самому</Text>
+              <Text style={styles.detailLabel}>Доплатить самому</Text>
             </View>
           </View>
         </View>

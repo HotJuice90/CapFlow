@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 import { useData } from '@/state/DataContext';
 import type { CurrencyCode } from '@/domain/types';
+import { isAgentYear, marginalRate, otherIncomeOf } from '@/calc';
 import { tokens, hexToRgba } from '@/theme';
 import { CURRENCY_SYMBOL, formatMoney } from '@/format';
 import { timeAgo } from '@/format/date';
@@ -477,7 +478,9 @@ export default function ConverterScreen() {
   const depGross = depMode === 'compound'
     ? depAmount * (Math.pow(1 + depRate / 100 / 365, depDays) - 1)
     : depAmount * (depRate / 100) * (depDays / 365);
-  const depTax = Math.max(0, depGross) * (data.params.taxRate / 100);
+  // С 2027 года ставка — ступень прочего дохода, а не поле из настроек.
+  const depTaxRate = isAgentYear(new Date().getFullYear()) ? marginalRate(otherIncomeOf(data.params)) : data.params.taxRate;
+  const depTax = Math.max(0, depGross) * (depTaxRate / 100);
 
   const taxAmount = parseRaw(taxAmountText);
   const taxRate = Math.min(99.99, Math.max(0, parseRaw(taxRateText)));

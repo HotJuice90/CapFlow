@@ -51,7 +51,8 @@ import {
 import type { AssetView, Goal } from '@/domain/types';
 import { tokens, font, hexToRgba, textRole } from '@/theme';
 import { blockText } from '@/theme/blockText';
-import { formatMoney, formatPercent } from '@/format';
+import { formatMoney, formatPercent, formatRates } from '@/format';
+import { taxYear as taxYearOf } from '@/state/taxYear';
 import { formatDateShort, pluralDays } from '@/format/date';
 import { tapBuzz, successBuzz } from '@/lib/haptics';
 import { limitEta, limitEtaUntil } from '@/lib/taxLimit';
@@ -418,7 +419,10 @@ export default function HomeScreen() {
   // Прогресс по лимиту считаем от УЖЕ накопленного дохода (на сегодня), а не от
   // прогноза за год. Лимит — льгота только для активов «доплатить самому»:
   // те, где банк удерживает налог сам, в этом дележе не участвуют вообще.
-  const taxLimit = data.params.taxFreeLimit;
+  // С 2027 года налог удерживают банки, а самому остаётся только доплата —
+  // числа из taxYear, как во всех остальных экранах.
+  const ty = useMemo(() => taxYearOf(data, new Date().getFullYear()), [data]);
+  const taxLimit = ty.fact.limit;
   const taxRemain = Math.max(0, taxLimit - taxSummary.selfAccrued);
   const taxYear = new Date().getFullYear();
   const taxOver = taxSummary.selfAccrued > taxLimit;
@@ -433,8 +437,26 @@ export default function HomeScreen() {
   const taxLimitEta = taxEta ? limitEtaUntil(taxEta) : null;
   // За вычетом уже уплаченного — то, что площадки ЕЩЁ спишут.
   const taxWithheldRemaining = Math.max(0, taxSummary.taxAccruedWithheld - taxSummary.taxPaidYear);
+  const taxToPay = ty.fact.toPay;
+  const taxOwes = !ty.agent || taxToPay >= 1;
+  const taxOverLabel = !ty.agent
+    ? `Доплатить к 1 декабря ${taxYear + 1}`
+    : taxOwes ? `~ Доплатить до 1 декабря ${taxYear + 1}` : `Налог за ${taxYear} год`;
+  const taxOverNote = !ty.agent
+    ? null
+    : taxOwes
+      ? `Банки удержали ${formatMoney(ty.fact.withheld, { currency: cur, kopecks: 'hide' })}`
+      : 'Всё удержали банки, доплачивать не нужно';
+  // Спрашиваем про доход, только когда ответ что-то меняет.
+  const askIncome = ty.agent && data.params.incomeOver24 === undefined && ty.full.base > 0;
   // Колонки для быстрого считывания — только те, где есть что показать.
-  const taxCells: { key: string; label: string; value: number; color: string }[] = [
+  // С 2027 года площадка удерживает с каждой выплаты, «уже / ещё» не нужно.
+  const taxCells: { key: string; label: string; value: number; color: string }[] = ty.agent ? (
+    ty.full.platform.tax > 0.5 ? [
+      { key: 'fact', label: 'На сегодня', value: ty.fact.platform.tax, color: tokens.text.primary },
+      { key: 'year', label: '~ за год', value: ty.full.platform.tax, color: tokens.value.forecast },
+    ] : []
+  ) : [
     ...(taxSummary.taxPaidYear > 0.5
       ? [{ key: 'paid', label: 'Уже удержано', value: taxSummary.taxPaidYear, color: tokens.text.primary }]
       : []),
@@ -721,18 +743,18 @@ export default function HomeScreen() {
               <Card>
                 <View style={styles.txHead}>
                   <Text style={styles.txHeroLabel} numberOfLines={1}>
-                    {taxOver ? `Доплатить к 1 декабря ${taxYear + 1}` : 'Осталось без налога'}
+                    {taxOver ? taxOverLabel : 'Осталось без налога'}
                   </Text>
                   <View style={styles.txHeadRight}>
                     <Pressable style={styles.txRatePill} onPress={() => router.push('/settings/tax')} hitSlop={8}>
-                      <Text style={styles.txRateText}>{formatPercent(data.params.taxRate)}</Text>
+                      <Text style={styles.txRateText}>{formatRates(ty.rates)}</Text>
                     </Pressable>
                     <MaterialIcons name={taxOpen ? 'expand-less' : 'expand-more'} size={20} color={tokens.text.tertiary} />
                   </View>
                 </View>
 
                 <Text style={[styles.txBig, taxOver && { color: tokens.value.tax }]} numberOfLines={1} adjustsFontSizeToFit>
-                  {formatMoney(taxOver ? taxSummary.taxAccruedSelf : taxRemain, { currency: cur, kopecks: 'hide' })}
+                  {formatMoney(taxOver ? (taxOwes ? taxToPay : ty.fact.withheld) : taxRemain, { currency: cur, kopecks: 'hide' })}
                 </Text>
                 {taxLimitEta ? <Text style={styles.txEta}>{taxLimitEta}</Text> : null}
                 <View style={styles.txTrack}>
@@ -767,9 +789,21 @@ export default function HomeScreen() {
                     </>
                   )}
                 </View>
+                {taxOver && taxOverNote ? <Text style={styles.txNote}>{taxOverNote}</Text> : null}
 
                 {taxOpen ? (
                   <>
+                    {askIncome ? (
+                      <Pressable
+                        style={styles.txInfoRow}
+                        onPress={() => { tapBuzz(); router.push('/settings/tax'); }}
+                        hitSlop={6}
+                      >
+                        <MaterialCommunityIcons name="help-circle-outline" size={16} color={tokens.accent.base} />
+                        <Text style={styles.txInfoText}>Уточнить ставку: доход больше 2,4 млн ₽?</Text>
+                        <MaterialIcons name="chevron-right" size={18} color={tokens.accent.base} />
+                      </Pressable>
+                    ) : null}
                     <Pressable
                       style={styles.txInfoRow}
                       onPress={() => { tapBuzz(); router.push('/tax-breakdown' as never); }}
@@ -788,7 +822,7 @@ export default function HomeScreen() {
                             <MaterialCommunityIcons name="bank-outline" size={16} color={tokens.value.tax} />
                           </View>
                           <Text style={styles.txPanelTitle} numberOfLines={2}>
-                            Налог удержит банк (не входит в лимит)
+                            {ty.agent ? 'ЦФА и купоны: налог без лимита' : 'Налог удержит банк (не входит в лимит)'}
                           </Text>
                         </View>
                         <View style={styles.txCells}>
@@ -973,6 +1007,7 @@ const styles = StyleSheet.create({
   txHeadRight: { flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.xs },
   txBig: blockText.value,
   txEta: { ...textRole.rowSubtitle, color: tokens.value.forecast, marginTop: 2 },
+  txNote: { ...textRole.rowSubtitle, color: tokens.text.secondary, marginTop: tokens.spacing.sm },
   txTrack: { height: 8, borderRadius: 4, backgroundColor: hexToRgba(tokens.value.tax, 0.12), overflow: 'hidden', marginTop: tokens.spacing.md },
   txFill: { height: 8, borderRadius: 4 },
   txEnds: { flexDirection: 'row', justifyContent: 'space-between', gap: tokens.spacing.md, marginTop: 10 },

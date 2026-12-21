@@ -123,7 +123,8 @@ export default function RootLayout() {
               name="tax-breakdown"
               options={{
                 presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
+                // С 2027 года внутри список банков — может быть выше экрана.
+                sheetAllowedDetents: [0.92],
                 sheetCornerRadius: 24,
                 sheetGrabberVisible: false,
                 gestureEnabled: true,
