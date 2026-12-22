@@ -234,6 +234,9 @@ export default function HomeScreen() {
   const summary = useMemo(() => portfolioSummary(data), [data]);
   const runRate = useMemo(() => incomeRunRateSeries(data, 30), [data]);
   const taxSummary = useMemo(() => analyticsSummary(data), [data]);
+  // С 2027 года налог удерживают банки, а самому остаётся только доплата —
+  // числа из taxYear, как во всех остальных экранах.
+  const ty = useMemo(() => taxYearOf(data, new Date().getFullYear()), [data]);
   // Ближайшее событие — одной фокус-карточкой; остальные — в календаре
   // (тап по карточке), счётчик «ещё N» убран: ничего не объяснял.
   const nextEvents = useMemo(() => upcomingEvents(data, new Date(), 20), [data]);
@@ -419,9 +422,6 @@ export default function HomeScreen() {
   // Прогресс по лимиту считаем от УЖЕ накопленного дохода (на сегодня), а не от
   // прогноза за год. Лимит — льгота только для активов «доплатить самому»:
   // те, где банк удерживает налог сам, в этом дележе не участвуют вообще.
-  // С 2027 года налог удерживают банки, а самому остаётся только доплата —
-  // числа из taxYear, как во всех остальных экранах.
-  const ty = useMemo(() => taxYearOf(data, new Date().getFullYear()), [data]);
   const taxLimit = ty.fact.limit;
   const taxRemain = Math.max(0, taxLimit - taxSummary.selfAccrued);
   const taxYear = new Date().getFullYear();
