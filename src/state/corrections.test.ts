@@ -2,7 +2,7 @@ import { accrualSeries, calculate } from '@/calc';
 import type { Asset, BalanceAdjustment, FinancialInstrument } from '@/domain/types';
 import { emptyAppData, type AppData } from '@/storage/types';
 import { historyYear } from './history';
-import { assetTimeline, capitalHistorySeries, earnedInPeriod, monthlyIncomeHistory, portfolioSummary } from './selectors';
+import { assetTimeline, capitalHistorySeries, earnedInPeriod, goalsProgress, monthlyIncomeHistory, portfolioSummary } from './selectors';
 import { taxYear } from './taxYear';
 
 /**
@@ -162,5 +162,32 @@ describe('исправление и другие операции', () => {
     const a = mk(m);
     const e = assetTimeline(a, inst(m), emptyAppData().params).find((x) => x.isCorrection);
     expect(e?.amountDelta).toBeCloseTo(FACT - (2_000_000 + (2_000_000 * 0.16 * 554) / 365), 4);
+  });
+});
+
+describe('дни до открытия актива', () => {
+  // График портфеля и цель начинаются раньше, чем открыт второй актив.
+  test.each(['none', 'capitalize'] as const)('процентов за них нет: %s', (capitalization) => {
+    const i = { ...inst('ежедневно'), capitalization };
+    const a = mk('ежедневно', { openDate: '2026-06-01', balanceAdjustments: [] });
+    const series = accrualSeries(a, i, ['2026-01-01', '2026-03-01', '2026-06-01', '2026-12-01']);
+    expect(series.slice(0, 3).map((p) => p.accrued)).toEqual([0, 0, 0]);
+    expect(series[3].accrued).toBeCloseTo(accrualSeries(a, i, ['2026-12-01'])[0].accrued, 6);
+  });
+
+  test('график двух активов и цель сходятся с главной и доходом', () => {
+    const first = mk('без графика', { openDate: '2025-01-01', balanceAdjustments: [] });
+    const second = mk('без графика', { id: 'b', openDate: '2026-06-01', balanceAdjustments: [] });
+    const data: AppData = {
+      ...make('без графика', first),
+      assets: [first, second],
+      goals: [{
+        id: 'g', title: 'Цель', kind: 'amount', targetAmount: 100_000_000, currency: 'RUB',
+        startDate: '2025-01-01', createdAt: '2025-01-01T00:00:00.000Z', status: 'active',
+      }],
+    };
+    const s = capitalHistorySeries(data, 'all', NOW);
+    expect(s[s.length - 1]).toBeCloseTo(portfolioSummary(data, NOW).workingCapital, 4);
+    expect(goalsProgress(data, NOW)[0].filledAmount).toBeCloseTo(earnedInPeriod(data, 'all', NOW), 4);
   });
 });

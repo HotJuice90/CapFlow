@@ -338,10 +338,10 @@ function walkAccrualAt(
     else pointsAt.set(p.idx, [p]);
   }
 
+  const openIdx = bal[0].idx;
   const boundarySet = new Set<number>();
   if (mode === 'capitalize') {
     const periodDays = 365 / periodsPerYear(payout);
-    const openIdx = bal[0].idx;
     for (let k = 1; ; k++) {
       const d = openIdx + Math.round(k * periodDays);
       if (d > lastIdx) break; // граница за пределами последней выборки — дальше не нужны
@@ -494,6 +494,9 @@ function walkAccrualAt(
     // на дату X доход накоплен по X, а не по X включительно вперёд.
     flushSamples(date);
 
+    // Дат раньше открытия бывает много (график портфеля начинается с самого
+    // первого актива) — за эти дни проценты не идут.
+    if (date < openIdx) continue;
     const daysToLast = lastIdx - date;
     if (daysToLast <= 0) continue; // граница ровно на последней выборке — сегмент нулевой длины
     const next = checkpoints[i + 1];
@@ -503,7 +506,7 @@ function walkAccrualAt(
     const segmentEndsAtNext = segmentDays === daysToNext && next !== undefined;
 
     if (mode !== 'capitalize') {
-      if (factAt.size > 0 && date >= bal[0].idx && (!fact || date >= fact.idx)) fact = planFact(date);
+      if (factAt.size > 0 && (!fact || date >= fact.idx)) fact = planFact(date);
       const earningDays = Math.min(segmentDays, stopIdx - date);
       if (earningDays <= 0) continue;
       accrued += fact
