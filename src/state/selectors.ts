@@ -1961,8 +1961,10 @@ function balanceMovement(
     // и движение следующей операции разошлось бы на сумму этих процентов.
     return { id: src.id ?? `prior-${k}`, date: src.date, amount: src.amount, isCorrection: src.isCorrection, kind: src.kind };
   });
-  const expected = calculate({ ...asset, balanceAdjustments: prior }, instrument, params, point.date, 0).balanceNow;
-  return point.amount - expected;
+  const before = calculate({ ...asset, balanceAdjustments: prior }, instrument, params, point.date, 0);
+  // Исправление — весь остаток в банке, вместе с процентами рядом с телом.
+  const { isCorrection } = point as { isCorrection?: boolean };
+  return point.amount - (isCorrection ? before.currentValue : before.balanceNow);
 }
 
 export function assetTimeline(

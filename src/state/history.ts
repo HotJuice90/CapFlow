@@ -98,11 +98,8 @@ function buildRow(
   let balanceDays = 0;
   const days = diffDays(from, end);
   if (days > 0) {
-    // Два отдельных прохода, а не один с двумя точками: лишняя точка выборки
-    // меняет начисление на отрезке, который заканчивается исправлением остатка,
-    // и строка разошлась бы с monthlyIncomeHistory.
-    const accruedAt = (iso: string) => accrualSeries(asset, instrument, [iso])[0].accrued;
-    earned = convert(accruedAt(end) - accruedAt(from), asset.currency, data);
+    const [first, last] = accrualSeries(asset, instrument, [from, end]);
+    earned = convert(last.accrued - first.accrued, asset.currency, data);
     balanceDays = convert(sumBalanceByDay(asset, instrument, from, end), asset.currency, data);
   }
 
@@ -127,8 +124,7 @@ function buildRow(
  * Сумма остатков по дням отрезка [from, end) за один проход.
  *
  * При капитализации тело растёт каждый день — берём все дни. Без неё оно меняется
- * только в день операции или выплаты: выбираем ровно эти даты (в т.ч. до from), а
- * не каждый день, — лишние точки исказили бы выплату после исправления остатка.
+ * только в день операции или выплаты — хватает этих дат (в т.ч. до from).
  */
 function sumBalanceByDay(asset: Asset, instrument: FinancialInstrument, from: string, end: string): number {
   const daily = (asset.capitalization ?? instrument.capitalization) === 'capitalize';

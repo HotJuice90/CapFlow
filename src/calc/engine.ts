@@ -146,8 +146,16 @@ function rateAt(timeline: RatePoint[], at: string | Date): number {
  * предыдущий отрезок всё равно считается по формуле (ставка × дни), просто на
  * старом теле. А вот `isCorrection` — это НЕ движение денег, а «модель разошлась
  * с фактом банка» (см. BalanceAdjustment.isCorrection): для такой точки доход за
- * ПРЕДЫДУЩИЙ отрезок берём как факт (новое тело минус старое), а не по формуле —
+ * ПРЕДЫДУЩИЙ отрезок берём как факт (новый остаток минус старый), а не по формуле —
  * иначе «Начислено» продолжает копить доход, которого по факту не было.
+ *
+ * Без капитализации исправление — это ВЕСЬ остаток в банке, вместе с процентами,
+ * лежавшими рядом с телом. Поэтому они ложатся в тело и сверху больше не висят,
+ * иначе считались бы дважды. Факт раскладывается поровну по дням отрезка: любая
+ * дата внутри него (граница года, точка графика) видит долю факта, а не формулу,
+ * и ответ не зависит от того, какие ещё даты запросили. Отрезок начинается с
+ * последней операции или выплаты: уже выплаченное задним числом не меняем.
+ * Исправление с датой в будущем до своего дня ни на что не влияет.
  *
  * Периоды капитализации отсчитываются ФИКСИРОВАННЫМ шагом от даты открытия —
  * независимо от того, где внутри периода банк менял ставку. Если считать
@@ -277,14 +285,17 @@ function buildRealisations(
   instrument: FinancialInstrument,
   mode: CapitalizationMode,
   untilIso: string,
-  lastIdx: number,
 ): Realisation[] {
   if (mode === 'capitalize' || instrument.behavior !== 'perpetual') return [];
   const since = asset.payoutsSince;
   const byDate = new Map((asset.payouts ?? []).map((p) => [p.date, p]));
-  return payoutBoundaryDates(asset, instrument, untilIso)
+  // Прошедшие исправления нужны движку и ПОСЛЕ последней запрошенной даты (см.
+  // walkAccrualAt), а с ними и выплаты до них: лишние точки проход пропустит сам.
+  const today = isoOf(new Date());
+  const horizon = (asset.balanceAdjustments ?? []).reduce(
+    (max, a) => (a.isCorrection && a.date <= today && a.date > max ? a.date : max), untilIso);
+  return payoutBoundaryDates(asset, instrument, horizon)
     .map((iso) => ({ iso, idx: dayIndex(iso) }))
-    .filter((p) => p.idx <= lastIdx)
     .map(({ iso, idx }) => {
       const active = !since || iso >= since;
       const rec = active ? byDate.get(iso) : undefined;
@@ -309,6 +320,8 @@ function walkAccrualAt(
   samples: number[],
   tier?: RateTier,
   realisations: Realisation[] = [],
+  /** День, после которого деньги лежат без дохода (см. accrualStop). */
+  stopIdx = Infinity,
 ): WalkState[] {
   const lastIdx = samples[samples.length - 1];
   const bal = balance.map((p) => ({ idx: dayIndex(p.date), amount: p.amount, isCorrection: p.isCorrection, kind: p.kind }));
@@ -361,6 +374,45 @@ function walkAccrualAt(
   const paidPool = () =>
     mode === 'capitalize' ? 0 : paidDaily ? Math.max(0, accrued - realised) : paidOnAccount;
 
+  // Исправления остатка без капитализации (см. шапку про isCorrection).
+  // День → последнее из исправлений, с которых он начинается.
+  const factAt = new Map<number, number>();
+  if (mode !== 'capitalize') {
+    const todayIdx = dayIndex(new Date());
+    for (const [idx, list] of pointsAt) {
+      const n = list.findIndex((p) => !p.isCorrection);
+      const lead = n < 0 ? list.length : n;
+      if (lead > 0 && idx <= todayIdx) factAt.set(idx, list[lead - 1].amount);
+    }
+  }
+  const stops = factAt.size > 0
+    ? [...new Set([...pointsAt.keys(), ...realisationAt.keys()])].sort((a, b) => a - b)
+    : [];
+  /** Отрезок, доход которого известен по факту: день исправления, доход в день и
+   *  выплата в кошелёк в тот же день (в остатке банка её уже нет). */
+  let fact: { idx: number; perDay: number; walletOut?: number } | undefined;
+  /** Доход по формуле за [from, to) при неизменном теле — с учётом смен ставки. */
+  const formulaIncome = (from: number, to: number) => {
+    let sum = 0;
+    const cuts = [from, ...rts.map((p) => p.idx).filter((d) => d > from && d < to), to];
+    for (let k = 1; k < cuts.length; k++) {
+      sum += annualYield(principal, rateAtIdx(rts, cuts[k - 1]), tier) * ((cuts[k] - cuts[k - 1]) / 365);
+    }
+    return sum;
+  };
+  const planFact = (from: number) => {
+    const idx = stops.find((d) => d > from);
+    const target = idx !== undefined ? factAt.get(idx) : undefined;
+    const earningDays = idx !== undefined ? Math.min(idx, stopIdx) - from : 0;
+    if (idx === undefined || target === undefined || earningDays <= 0) return undefined;
+    const real = realisationAt.get(idx);
+    const walletOut = real?.action === 'wallet'
+      ? real.amount ?? Math.max(0, accrued - boundaryAccrued + formulaIncome(from, from + earningDays))
+      : undefined;
+    const income = target + (walletOut ?? 0) - (principal + accrued - realised);
+    return { idx, perDay: income / earningDays, walletOut };
+  };
+
   const out: WalkState[] = [];
   let sampleAt = 0;
   const flushSamples = (upTo: number) => {
@@ -388,7 +440,8 @@ function walkAccrualAt(
     // выплаченных процентов 1-го числа не нашёл бы, откуда их взять.
     const real = realisationAt.get(date);
     if (real) {
-      const amount = real.amount ?? Math.max(0, accrued - boundaryAccrued);
+      const planned = fact?.idx === date ? fact.walletOut : undefined;
+      const amount = planned ?? real.amount ?? Math.max(0, accrued - boundaryAccrued);
       boundaryAccrued = accrued;
       if (real.action === 'skip') {
         paidOnAccount += amount;
@@ -400,8 +453,23 @@ function walkAccrualAt(
         }
       }
     }
+    let opensDay = true; // до сих пор в этот день были только исправления
     for (const point of pointsAt.get(date) ?? []) {
       const explicitAmount = point.amount;
+      if (point.isCorrection && mode !== 'capitalize') {
+        // Разница с моделью — доход, только если исправление открывает день. После
+        // другой операции того же дня процентам взяться неоткуда: это её уточнение.
+        const diff = explicitAmount - (principal + accrued - realised);
+        const invested = principal - earnedInBody + (opensDay ? 0 : diff);
+        if (opensDay) accrued += diff;
+        realised = accrued;
+        boundaryAccrued = accrued;
+        paidOnAccount = 0;
+        principal = explicitAmount;
+        earnedInBody = explicitAmount - invested;
+        continue;
+      }
+      opensDay = false;
       const delta = principal + pending - explicitAmount;
       if (point.kind === 'interest' && delta > 0) {
         // Вывод процентов: тело не трогаем. Сначала забираем выплаченное на
@@ -434,6 +502,16 @@ function walkAccrualAt(
     if (segmentDays <= 0) continue;
     const segmentEndsAtNext = segmentDays === daysToNext && next !== undefined;
 
+    if (mode !== 'capitalize') {
+      if (factAt.size > 0 && date >= bal[0].idx && (!fact || date >= fact.idx)) fact = planFact(date);
+      const earningDays = Math.min(segmentDays, stopIdx - date);
+      if (earningDays <= 0) continue;
+      accrued += fact
+        ? fact.perDay * earningDays
+        : annualYield(principal, rateAtIdx(rts, date), tier) * (earningDays / 365);
+      continue;
+    }
+
     // Отрезок упирается ровно в следующую точку-ИСПРАВЛЕНИЕ (не в «сейчас» раньше
     // срока) — заменяем модельный доход на фактическую разницу тела.
     // Исправление — только если оно ПЕРВАЯ операция того дня: оно описывает
@@ -447,19 +525,14 @@ function walkAccrualAt(
       continue;
     }
 
-    const r = rateAtIdx(rts, date);
-    if (mode === 'capitalize') {
-      const growth = annualYield(principal, r, tier) * (segmentDays / 365);
-      pending += growth;
-      accrued += growth;
-      // Отрезок ровно упирается в границу периода капитализации — сворачиваем.
-      if (segmentEndsAtNext && boundarySet.has(next)) {
-        principal += pending;
-        earnedInBody += pending;
-        pending = 0;
-      }
-    } else {
-      accrued += annualYield(principal, r, tier) * (segmentDays / 365);
+    const growth = annualYield(principal, rateAtIdx(rts, date), tier) * (segmentDays / 365);
+    pending += growth;
+    accrued += growth;
+    // Отрезок ровно упирается в границу периода капитализации — сворачиваем.
+    if (segmentEndsAtNext && boundarySet.has(next)) {
+      principal += pending;
+      earnedInBody += pending;
+      pending = 0;
     }
   }
 
@@ -475,8 +548,19 @@ function walkAccrual(
   now: string | Date,
   tier?: RateTier,
   realisations: Realisation[] = [],
+  stopIdx?: number,
 ): WalkState {
-  return walkAccrualAt(balance, rates, mode, payout, [dayIndex(now)], tier, realisations)[0];
+  return walkAccrualAt(balance, rates, mode, payout, [dayIndex(now)], tier, realisations, stopIdx)[0];
+}
+
+/**
+ * Срок вышел — деньги лежат. Обычно начисление просто берут на дату окончания, но
+ * исправление остатка могли внести и ПОСЛЕ неё: тогда тело и доход обязаны быть из
+ * одного прохода, иначе проценты снова посчитаются дважды.
+ */
+function accrualStop(asset: Asset, mode: CapitalizationMode): number | undefined {
+  if (mode === 'capitalize' || !asset.endDate) return undefined;
+  return asset.balanceAdjustments?.some((a) => a.isCorrection) ? dayIndex(asset.endDate) : undefined;
 }
 
 /** Точка истории актива: то же, что даёт calculate, но только «деньги». */
@@ -513,11 +597,12 @@ export function accrualSeries(
   const idx = dates.map((d) => dayIndex(d));
   const rateIdx = rates.map((p) => ({ idx: dayIndex(p.date), rate: p.rate }));
   const tier = tierOf(asset);
-  const realisations = buildRealisations(asset, instrument, mode, isoAny(dates[dates.length - 1]), idx[idx.length - 1]);
-  const balancePts = walkAccrualAt(timeline, rates, mode, payout, idx, tier, realisations);
+  const realisations = buildRealisations(asset, instrument, mode, isoAny(dates[dates.length - 1]));
+  const stopIdx = accrualStop(asset, mode);
+  const balancePts = walkAccrualAt(timeline, rates, mode, payout, idx, tier, realisations, stopIdx);
 
   const endIdx = asset.endDate ? dayIndex(asset.endDate) : undefined;
-  const needsClamp = endIdx !== undefined && idx[idx.length - 1] > endIdx;
+  const needsClamp = stopIdx === undefined && endIdx !== undefined && idx[idx.length - 1] > endIdx;
   const accrualPts = needsClamp
     ? walkAccrualAt(timeline, rates, mode, payout, idx.map((i) => Math.min(i, endIdx)), tier, realisations)
     : balancePts;
@@ -572,8 +657,10 @@ function stateWith(
   const mode: CapitalizationMode = a.capitalization ?? instrument.capitalization ?? 'none';
   const payout = a.payoutPeriod ?? instrument.payoutPeriod;
   const idx = dayIndex(iso);
-  const realisations = buildRealisations(a, instrument, mode, iso, idx);
-  return walkAccrualAt(balanceTimeline(a), rateTimeline(a), mode, payout, [idx], tierOf(a), realisations)[0];
+  const realisations = buildRealisations(a, instrument, mode, iso);
+  return walkAccrualAt(
+    balanceTimeline(a), rateTimeline(a), mode, payout, [idx], tierOf(a), realisations, accrualStop(a, mode),
+  )[0];
 }
 
 /**
@@ -809,9 +896,10 @@ export function calculate(
   const currentRate = rateAt(rates, now);
 
   const tier = tierOf(asset);
-  const realisations = buildRealisations(asset, instrument, mode, isoAny(now), dayIndex(now));
+  const realisations = buildRealisations(asset, instrument, mode, isoAny(now));
+  const stopIdx = accrualStop(asset, mode);
   const { balanceNow, accrued: accruedToNow, realised, earnedInBody } =
-    walkAccrual(timeline, rates, mode, payout, now, tier, realisations);
+    walkAccrual(timeline, rates, mode, payout, now, tier, realisations, stopIdx);
   const invested = balanceNow - earnedInBody;
   // Актив, который ещё не открылся, НЕ приносит дохода. Без этой проверки
   // опечатка в дате открытия (или запись «на будущее») молча добавляла в
@@ -876,8 +964,8 @@ export function calculate(
     const paidYears = taxed.filter((seg) => seg.income > 0);
     const yearSegmentsOut = paidYears.length > 1 ? paidYears : undefined;
     // «Уже заработано» — посегментно, чтобы честно учитывать пополнения/снятия И смену ставки.
-    const accrualNow = diffDays(asset.openDate, now) > termDays ? asset.endDate : now;
-    const { accrued: earnedSoFar } = walkAccrual(timeline, rates, mode, payout, accrualNow, tier, realisations);
+    const accrualNow = stopIdx === undefined && diffDays(asset.openDate, now) > termDays ? asset.endDate : now;
+    const { accrued: earnedSoFar } = walkAccrual(timeline, rates, mode, payout, accrualNow, tier, realisations, stopIdx);
     const remainingToEarn = Math.max(0, incomeTotalTerm - earnedSoFar);
 
     const tax = taxed.reduce((sum, seg) => sum + (seg.tax ?? 0), 0);

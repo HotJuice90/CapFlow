@@ -752,12 +752,11 @@ function depositSeries(
   const todayClamped = today < asset.openDate ? asset.openDate : today > end ? end : today;
   set.add(todayClamped);
   const dates = [...set].sort();
-  const capitalize = (asset.capitalization ?? instrument.capitalization ?? 'none') === 'capitalize';
   const series = accrualSeries(asset, instrument, dates);
   return {
     points: dates.map((d, i) => ({
       iso: d,
-      value: capitalize ? series[i].balanceNow : series[i].balanceNow + series[i].accrued,
+      value: series[i].currentValue,
     })),
     todayIndex: dates.indexOf(todayClamped),
   };
