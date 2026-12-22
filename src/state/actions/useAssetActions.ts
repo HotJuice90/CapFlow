@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import type { Asset, AssetStatus, CurrencyCode, FinancialInstrument, Organization, Snapshot } from '@/domain/types';
 import { calculate, ENGINE_VERSION } from '@/calc';
+import { withPayoutsSince } from '@/domain/payoutsSince';
 import { uid } from '@/utils/id';
 import type { Persist } from './persist';
 
@@ -32,7 +33,7 @@ export interface AssetActions {
 export function useAssetActions(persist: Persist): AssetActions {
   const addAsset = useCallback(
     async (asset: Asset) => {
-      await persist((prev) => ({ ...prev, assets: [...prev.assets, asset] }));
+      await persist((prev) => ({ ...prev, assets: [...prev.assets, withPayoutsSince(asset)] }));
     },
     [persist],
   );
@@ -43,7 +44,7 @@ export function useAssetActions(persist: Persist): AssetActions {
         ...prev,
         organizations: bundle.organization ? [...prev.organizations, bundle.organization] : prev.organizations,
         instruments: bundle.instrument ? [...prev.instruments, bundle.instrument] : prev.instruments,
-        assets: [...prev.assets, bundle.asset],
+        assets: [...prev.assets, withPayoutsSince(bundle.asset)],
       }));
     },
     [persist],

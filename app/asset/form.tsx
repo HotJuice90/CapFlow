@@ -40,6 +40,7 @@ import { appAlert } from '@/lib/dialog';
 import { calculate, diffDays, isAgentYear } from '@/calc';
 import { taxImpact } from '@/state/taxYear';
 import { openDatePicker } from '@/lib/datePicker';
+import { payoutsSinceAfterEdit } from '@/domain/payoutsSince';
 import type {
   Asset,
   BalanceAdjustment,
@@ -561,6 +562,9 @@ export default function AssetFormScreen() {
       // При редактировании updateAsset ЗАМЕНЯЕТ весь объект — не теряем историю.
       balanceAdjustments: editing?.balanceAdjustments,
       rateAdjustments: editing?.rateAdjustments,
+      payouts: editing?.payouts,
+      payoutsSince: editing ? payoutsSinceAfterEdit(editing, openDate) : undefined,
+      closedDate: editing?.closedDate,
     };
 
     // Нельзя сохранить актив 1в1 как уже существующий (тот же продукт, сумма,
