@@ -461,7 +461,11 @@ export default function AssetFormScreen() {
    * Поэтому спрашиваем то же, что и шит «Изменить баланс»: исправление это
    * (сумма всегда была такой) или движение денег (изменилась с какой-то даты).
    */
-  const askAmountChangeKind = (asset: Asset) => {
+  const askAmountChangeKind = (
+    asset: Asset,
+    organization: Organization | undefined,
+    instrument: FinancialInstrument | undefined,
+  ) => {
     // Числа в тексте — не украшение: без них выбор читается наоборот. Легко
     // думать «ввожу правильную изначальную сумму», выбрать «деньги двигались»
     // и получить рост баланса вместо снятия. Показываем оба значения и что
@@ -475,13 +479,17 @@ export default function AssetFormScreen() {
         `«Деньги двигались» — до выбранной даты остаётся ${was}, а с неё баланс становится ${now}.`,
       [
         { text: 'Отмена', style: 'cancel' },
-        { text: 'Деньги двигались', onPress: () => askMoveDate(asset) },
-        { text: 'Так было всегда', onPress: () => { void commit(asset, undefined, undefined); } },
+        { text: 'Деньги двигались', onPress: () => askMoveDate(asset, organization, instrument) },
+        { text: 'Так было всегда', onPress: () => { void commit(asset, organization, instrument); } },
       ],
     );
   };
 
-  const askMoveDate = (asset: Asset) => {
+  const askMoveDate = (
+    asset: Asset,
+    organization: Organization | undefined,
+    instrument: FinancialInstrument | undefined,
+  ) => {
     const today = todayIso();
     openDatePicker({
       title: 'Когда изменилась сумма',
@@ -499,8 +507,8 @@ export default function AssetFormScreen() {
             amount: initial.amount ?? asset.amount,
             balanceAdjustments: [...(asset.balanceAdjustments ?? []), adjustment],
           },
-          undefined,
-          undefined,
+          organization,
+          instrument,
         );
       },
     });
@@ -593,11 +601,11 @@ export default function AssetFormScreen() {
     // Сумму у уже живущего актива нельзя менять молча — см. askAmountChangeKind.
     // Актив, открытый сегодня, истории ещё не имеет: там переписывать нечего.
     const rewritesHistory =
-      !!editing && !organization && !instrument &&
+      !!editing &&
       initial.amount !== undefined && amount !== initial.amount &&
       asset.openDate < todayIso();
     if (rewritesHistory) {
-      askAmountChangeKind(asset);
+      askAmountChangeKind(asset, organization, instrument);
       return;
     }
 

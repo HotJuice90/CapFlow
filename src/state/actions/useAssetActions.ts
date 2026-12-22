@@ -7,8 +7,9 @@ import type { Persist } from './persist';
 
 export interface AssetActions {
   addAsset: (asset: Asset) => Promise<void>;
-  /** Создание актива вместе с новыми организацией/инструментом (флоу «Новый
-   * актив») одной записью. */
+  /** Актив вместе с новыми организацией/инструментом одной записью. Актив с
+   * таким id уже есть (правка с новой площадкой или продуктом) — меняется на
+   * месте: добавление давало второй актив с тем же id. */
   createAssetBundle: (bundle: { organization?: Organization; instrument?: FinancialInstrument; asset: Asset }) => Promise<void>;
   updateAsset: (asset: Asset) => Promise<void>;
   deleteAsset: (id: string) => Promise<void>;
@@ -44,7 +45,9 @@ export function useAssetActions(persist: Persist): AssetActions {
         ...prev,
         organizations: bundle.organization ? [...prev.organizations, bundle.organization] : prev.organizations,
         instruments: bundle.instrument ? [...prev.instruments, bundle.instrument] : prev.instruments,
-        assets: [...prev.assets, withPayoutsSince(bundle.asset)],
+        assets: prev.assets.some((a) => a.id === bundle.asset.id)
+          ? prev.assets.map((a) => (a.id === bundle.asset.id ? bundle.asset : a))
+          : [...prev.assets, withPayoutsSince(bundle.asset)],
       }));
     },
     [persist],
