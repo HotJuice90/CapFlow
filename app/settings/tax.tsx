@@ -150,16 +150,21 @@ export default function TaxScreen() {
         ) : null}
 
         {data.assets.length > 0 ? (
-          <Pressable
-            style={({ pressed }) => [styles.row, styles.historyRow, pressed && styles.pressed]}
-            onPress={() => { tapBuzz(); router.push('/history' as never); }}
-          >
-            <View style={styles.rowLeft}>
-              <Text style={styles.rowLabel}>История по годам</Text>
-              <Text style={styles.rowHint}>Доход и налог за каждый год</Text>
-            </View>
-            <MaterialIcons name="chevron-right" size={22} color={tokens.text.tertiary} />
-          </Pressable>
+          <>
+            <Pressable
+              style={({ pressed }) => [styles.row, styles.historyRow, pressed && styles.pressed]}
+              onPress={() => { tapBuzz(); router.push('/history' as never); }}
+            >
+              <View style={styles.rowLeft}>
+                <Text style={styles.rowLabel}>История по годам</Text>
+                <Text style={styles.rowHint}>Доход и налог за каждый год</Text>
+              </View>
+              <MaterialIcons name="chevron-right" size={22} color={tokens.text.tertiary} />
+            </Pressable>
+            <Text style={styles.footnote}>
+              Считается по твоим активам. Это оценка, а не официальный расчёт ФНС.
+            </Text>
+          </>
         ) : null}
       </ScrollView>
     </ScreenBackground>

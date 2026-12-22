@@ -37,6 +37,7 @@ export default function TaxBreakdown() {
         contentContainerStyle={{ paddingBottom: insets.bottom + tokens.spacing.lg }}
       >
         {isAgentYear(year) || year < nowYear ? <YearCalc year={year} /> : <CurrentOldYear />}
+        <Text style={st.disclaimer}>Считается по твоим активам. Это оценка, а не официальный расчёт ФНС.</Text>
       </ScrollView>
     </View>
   );
@@ -323,4 +324,5 @@ const st = StyleSheet.create({
   bankValue: { ...textRole.rowTitle },
 
   note: { fontSize: 13, lineHeight: 18, color: tokens.text.secondary },
+  disclaimer: { ...textRole.rowSubtitle, lineHeight: 16, marginTop: tokens.spacing.xs, paddingHorizontal: tokens.spacing.lg },
 });
