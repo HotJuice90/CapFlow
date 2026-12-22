@@ -261,7 +261,8 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: tokens.typography.micro, lineHeight: 13, color: tokens.text.tertiary, marginTop: 3 },
 
   chart: { flexDirection: 'row', alignItems: 'flex-end', gap: 3, position: 'relative' },
-  col: { flex: 1, alignItems: 'center' },
+  // Потолок ширины — для января–марта: иначе один месяц заливал всю карточку.
+  col: { flex: 1, maxWidth: 80, alignItems: 'center' },
   plotUp: { width: '100%', justifyContent: 'flex-end', paddingBottom: AXIS_GAP },
   barUp: { width: '100%', borderTopLeftRadius: 4, borderTopRightRadius: 4, overflow: 'hidden' },
   barNet: { flex: 1 },

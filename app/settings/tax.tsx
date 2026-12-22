@@ -7,7 +7,7 @@ import { Card } from '@/components/Card';
 import { NumberField, Segmented } from '@/components/form/fields';
 import { ScreenBackground } from '@/components/ScreenBackground';
 import { boxShadow } from '@/theme/shadow';
-import { AGENT_REGIME_FROM, FLAT_RATE, isAgentYear, SECOND_BRACKET_FROM } from '@/calc';
+import { AGENT_REGIME_FROM, FLAT_RATE, SECOND_BRACKET_FROM } from '@/calc';
 import { useData } from '@/state/DataContext';
 import { effectiveRate } from '@/state/selectors';
 import { taxYear } from '@/state/taxYear';
@@ -46,15 +46,6 @@ export default function TaxScreen() {
   const [oldOpen, setOldOpen] = useState(todayIso <= `${AGENT_REGIME_FROM}-12-01`);
   // Поле держит свой текст: после «Вернуть по закону» его надо пересоздать.
   const [limitKey, setLimitKey] = useState(0);
-
-  // Суммы закрытых лет — из активов, а не из записи: правка ставки 2026 года или
-  // вклад задним числом должны быть видны сразу. Демо-активы в историю не идут.
-  const years = useMemo(() => {
-    const real = data.assets.some((a) => a.isDemo) ? { ...data, assets: data.assets.filter((a) => !a.isDemo) } : data;
-    return [...data.taxYearRecords]
-      .sort((a, b) => b.year - a.year)
-      .map((r) => ({ id: r.id, year: r.year, keyRate: r.keyRateUsed, p: taxYear(real, r.year).full }));
-  }, [data]);
 
   return (
     <ScreenBackground>
@@ -158,44 +149,17 @@ export default function TaxScreen() {
           </>
         ) : null}
 
-        {years.length > 0 ? (
-          <>
-            <Text style={styles.section}>История по годам</Text>
-            <View style={styles.list}>
-              {years.map(({ id, year, keyRate, p }) => {
-                const withheld = p.withheld + p.platform.tax;
-                const tax = p.tax + p.platform.tax;
-                return (
-                  <View key={id} style={styles.yearRow}>
-                    <View style={styles.yearHeader}>
-                      <Text style={styles.yearLabel}>{year}</Text>
-                      <Text style={styles.yearHint}>лимит {money(p.limit)} · ключевая {formatPercent(keyRate)}</Text>
-                    </View>
-                    <View style={styles.yearStats}>
-                      <YearStat label="Выплачено за год" value={money(p.paid + p.platform.income)} />
-                      <YearStat label="Налог всего" value={money(tax)} />
-                    </View>
-                    {tax >= 1 ? (
-                      <View style={styles.yearStats}>
-                        <YearStat label={isAgentYear(year) ? 'Удержал банк' : 'Удержала площадка'} value={money(withheld)} />
-                        <YearStat label="Доплатить самому" value={money(p.toPay)} accent={p.toPay >= 1} />
-                      </View>
-                    ) : null}
-                    {/* Срок показываем, только пока он не прошёл: для старых лет
-                        это уже история, а не напоминание. */}
-                    {p.toPay >= 1 && todayIso <= `${year + 1}-12-01` ? (
-                      <Text style={styles.deadline}>
-                        Уплатить до 1 декабря {year + 1} — ФНС пришлёт уведомление
-                      </Text>
-                    ) : null}
-                  </View>
-                );
-              })}
+        {data.assets.length > 0 ? (
+          <Pressable
+            style={({ pressed }) => [styles.row, styles.historyRow, pressed && styles.pressed]}
+            onPress={() => { tapBuzz(); router.push('/history' as never); }}
+          >
+            <View style={styles.rowLeft}>
+              <Text style={styles.rowLabel}>История по годам</Text>
+              <Text style={styles.rowHint}>Доход и налог за каждый год</Text>
             </View>
-            <Text style={styles.footnote}>
-              Считается по твоим активам. Это оценка, а не официальный расчёт ФНС.
-            </Text>
-          </>
+            <MaterialIcons name="chevron-right" size={22} color={tokens.text.tertiary} />
+          </Pressable>
         ) : null}
       </ScrollView>
     </ScreenBackground>
@@ -211,15 +175,6 @@ function Fact({ label, value, hint }: { label: string; value: string; hint?: str
         {hint ? <Text style={styles.factHint}>{hint}</Text> : null}
       </View>
       <Text style={styles.factValue}>{value}</Text>
-    </View>
-  );
-}
-
-function YearStat({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
-  return (
-    <View style={{ flex: 1 }}>
-      <Text style={styles.statLabel}>{label}</Text>
-      <Text style={[styles.statValue, accent && styles.statValueAccent]}>{value}</Text>
     </View>
   );
 }
@@ -321,13 +276,6 @@ const styles = StyleSheet.create({
     lineHeight: tokens.typography.caption + 2,
     color: tokens.accent.base,
   },
-  deadline: {
-    fontFamily: font.medium,
-    fontSize: tokens.typography.hint,
-    lineHeight: tokens.typography.hint + 3,
-    color: tokens.value.tax,
-    marginTop: tokens.spacing.sm,
-  },
   footnote: {
     fontFamily: font.regular,
     fontSize: tokens.typography.hint,
@@ -338,19 +286,6 @@ const styles = StyleSheet.create({
   },
 
   section: { ...textRole.sectionTitle, marginTop: 40, marginBottom: 14, paddingLeft: 8 },
-  yearRow: {
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    backgroundColor: tokens.surface.rowTint,
-    gap: 12,
-    ...boxShadow(tokens.shadow.subtle),
-  },
-  yearHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
-  yearLabel: { fontFamily: font.semibold, fontSize: 18, color: tokens.text.primary },
-  yearHint: { fontFamily: font.regular, fontSize: tokens.typography.hint, color: hexToRgba(tokens.text.primary, 0.4) },
-  yearStats: { flexDirection: 'row', gap: 16 },
-  statLabel: { fontFamily: font.regular, fontSize: tokens.typography.hint, color: hexToRgba(tokens.text.primary, 0.4) },
-  statValue: { fontFamily: font.semibold, fontSize: tokens.typography.labelLg, color: tokens.text.primary, marginTop: 2 },
-  statValueAccent: { color: tokens.value.tax },
+  historyRow: { marginTop: 40 },
+  pressed: { opacity: 0.6 },
 });

@@ -47,7 +47,7 @@ import {
   type TaxByInstrumentRow,
 } from '@/state/selectors';
 import type { CurrencyCode, Organization } from '@/domain/types';
-import { tokens, font, hexToRgba, rowText } from '@/theme';
+import { tokens, font, hexToRgba, rowText, textRole } from '@/theme';
 import { formatMoney, formatPercent, formatPercentSigned, formatRates } from '@/format';
 import { bankTaxRows, taxYear } from '@/state/taxYear';
 import { t } from '@/i18n';
@@ -591,7 +591,12 @@ export default function AnalyticsScreen() {
               ) : null}
             </View>
 
-            <Text style={styles.section}>Доход по месяцам</Text>
+            <View style={styles.sectionRow}>
+              <Text style={styles.sectionInline}>Доход по месяцам</Text>
+              <Pressable onPress={() => { tapBuzz(); router.push('/history' as never); }} hitSlop={8}>
+                <Text style={styles.sectionLink}>По годам</Text>
+              </Pressable>
+            </View>
             <MonthlyIncomeChart data={monthlyIncome} currency={cur} />
 
             {/* Налоги (НДФЛ) — операционный расклад «на сегодня» (доплатить
@@ -1111,6 +1116,10 @@ const styles = StyleSheet.create({
   insightTitle: { fontSize: tokens.typography.body, lineHeight: tokens.typography.body + 2, fontFamily: font.semibold, color: tokens.text.primary },
   insightText: { fontSize: tokens.typography.caption, lineHeight: tokens.typography.caption + 2, fontFamily: font.regular, color: hexToRgba(tokens.text.primary, 0.4), marginTop: 6 },
   section: { fontSize: tokens.typography.title, fontFamily: font.semibold, color: tokens.text.primary, marginTop: 40, marginBottom: 14, paddingLeft: 8 },
+  // Заголовок со ссылкой справа: отступы на строке, иначе ссылка центрируется по ним.
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 40, marginBottom: 14 },
+  sectionInline: { ...textRole.sectionTitle, paddingLeft: 8 },
+  sectionLink: textRole.link,
   paceCard: {
     backgroundColor: '#F9FAFF',
     borderRadius: 20,
