@@ -672,7 +672,7 @@ export default function HomeScreen() {
                     <Text style={styles.heroEventFootText}>
                       {idle.count > 1 ? `${idle.count} ${pluralAssets(idle.count)}: ` : ''}
                       {formatMoney(idle.total, { currency: cur, kopecks: 'hide' })} без процентов
-                      {' · '}теряете ~{formatMoney(idle.lostPerDay, { currency: cur, kopecks: 'hide' })}{t.common.perDay}
+                      {' · '}теряете {`~${formatMoney(idle.lostPerDay, { currency: cur, kopecks: 'hide' })}${t.common.perDay}`.replace(/\s/g, '\u00A0').replace('/', '/\u2060')}
                     </Text>
                   </View>
                 ) : null}

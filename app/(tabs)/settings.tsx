@@ -202,7 +202,7 @@ export default function SettingsScreen() {
           <SettingsRow
             icon="label-outline"
             color={tokens.accent.base}
-            label="Подписи в нижнем меню"
+            label="Подписи в меню"
             toggle={{
               value: data.settings.navLabels ?? false,
               onChange: (v) => updateSettings({ navLabels: v }),
