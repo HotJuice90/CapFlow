@@ -811,6 +811,26 @@ export function paidIncomeSeries(
 }
 
 /**
+ * Проценты срочного вклада, ушедшие на карту ДО дня окончания (выплаты по графику,
+ * без капитализации). Движок держит их рядом с телом, поэтому из стоимости на
+ * дату окончания их надо вычесть, чтобы получить сумму последнего дня.
+ */
+export function paidOutBeforeEnd(asset: Asset, instrument: FinancialInstrument): number {
+  const mode = asset.capitalization ?? instrument.capitalization ?? 'none';
+  const end = asset.endDate;
+  if (mode === 'capitalize' || instrument.behavior !== 'term' || !end) return 0;
+  const payout = asset.payoutPeriod ?? instrument.payoutPeriod;
+  const eve = addDays(end, -1);
+  const last = payout === 'daily' ? eve : payoutBoundaryDates(asset, instrument, eve).at(-1);
+  if (!last || last <= asset.openDate) return 0;
+  // Исправление после той выплаты — уже весь остаток в банке, вычитать нечего.
+  if (asset.balanceAdjustments?.some((a) => a.isCorrection && a.date > last && a.date <= end)) return 0;
+  const [atLast, atEnd] = accrualSeries(asset, instrument, [last, end]);
+  // Часть могли уже забрать «выводом процентов» — тогда рядом с телом лежит меньше.
+  return Math.max(0, Math.min(atLast.currentValue - atLast.balanceNow, atEnd.currentValue - atEnd.balanceNow));
+}
+
+/**
  * Разбивка срочного актива по календарным годам ВЫПЛАТ — см. YearSegment.
  *
  * Доход года — проценты, выплаченные в этом году (paidIncomeSeries), а не

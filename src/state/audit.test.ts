@@ -249,3 +249,20 @@ test('«вернулось» у закрытого — факт из кошел�
   const twice = migrate({ ...make(savings(false), [closed]), freeCapitalEntries: [entry, { ...entry, id: 'g' }] });
   expect(twice.assets[0].closedPayout).toBeUndefined();
 });
+
+test('«придёт» у вклада с выплатой на карту — тело и последняя выплата', () => {
+  setNow('2026-12-20');
+  const at = (i: FinancialInstrument, over: Partial<Asset> = {}) => {
+    const data = make(i, [{ ...base, endDate: '2026-12-31', ...over }]);
+    return assetOutcome(findAssetView(data, 'a')!, data, '2026-12-20');
+  };
+  const day = (1_000_000 * 0.16) / 365;
+  const monthly = at(deposit({ payoutPeriod: 'monthly' }));
+  expect(monthly.atMaturity).toBeCloseTo(1_000_000 + day * 21, 4); // с 10 по 31 декабря
+  expect(monthly.termIncome).toBeCloseTo(day * 324, 4); // весь доход — отдельной строкой
+  expect(at(deposit({ payoutPeriod: 'daily' })).atMaturity).toBeCloseTo(1_000_000 + day, 4);
+  expect(at(deposit()).atMaturity).toBeCloseTo(1_000_000 + day * 324, 4);
+  // Площадка удержит 13% только с последней выплаты.
+  expect(at(deposit({ payoutPeriod: 'monthly' }), { taxWithheldByBank: true }).atMaturity)
+    .toBeCloseTo(1_000_000 + day * 21 * 0.87, 4);
+});

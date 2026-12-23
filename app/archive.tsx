@@ -9,7 +9,7 @@ import { ScreenBackground } from '@/components/ScreenBackground';
 import { OrgLogo } from '@/components/BankLogo';
 import { useData } from '@/state/DataContext';
 import { appAlert } from '@/lib/dialog';
-import { assetClosedDate, assetOutcome, findAssetView, isPastYearMatured, type AssetOutcome } from '@/state/selectors';
+import { assetClosedDate, assetOutcome, findAssetView, type AssetOutcome } from '@/state/selectors';
 import type { Asset, FinancialInstrument, Organization, Snapshot } from '@/domain/types';
 import { tokens, font, hexToRgba } from '@/theme';
 import { boxShadow } from '@/theme/shadow';
@@ -32,9 +32,6 @@ interface ArchiveEntry {
   /** Снимок на момент закрытия/архивации (решение #8) — фиксирует ставку и т.п.
    *  такими, какими они РЕАЛЬНО были в момент закрытия, а не открытия. */
   snapshot?: Snapshot;
-  /** формально ещё active, но просрочен и «спрятан» с прошлого года (isPastYearMatured) —
-   *  сюда попадает, чтобы не потеряться совсем: только так его можно найти и открыть. */
-  isStale?: boolean;
   /** Деньги по закрытому — тем же расчётом, что «Итог» в карточке актива. */
   outcome?: AssetOutcome;
   closedIso?: string;
@@ -72,8 +69,7 @@ export default function ArchiveScreen() {
       .map((asset): ArchiveEntry | null => {
         const instrument = instrById.get(asset.instrumentId);
         if (!instrument) return null;
-        const isStale = asset.status === 'active' && isPastYearMatured(asset, instrument);
-        if (asset.status === 'active' && !isStale) return null;
+        if (asset.status === 'active') return null;
         const organization = orgById.get(instrument.organizationId);
         const snapshot = snapByAsset.get(asset.id);
         if (!organization) return null;
@@ -81,11 +77,10 @@ export default function ArchiveScreen() {
         // «Итог» в карточке актива (assetOutcome). Снимок протухал: закрытый
         // вклад на 48 048 ₽ дохода показывался тут как «+0 ₽, налог 0», а
         // налог и вовсе считался другой методикой (с лимитом, а не плоско).
-        if (isStale) return { asset, instrument, organization, snapshot, isStale };
         const closedIso = assetClosedDate(data, asset);
         const view = findAssetView(data, asset.id);
         const outcome = view ? assetOutcome(view, data, closedIso ?? asset.openDate) : undefined;
-        return { asset, instrument, organization, snapshot, isStale, outcome, closedIso, closingRate: view?.derived.currentRate };
+        return { asset, instrument, organization, snapshot, outcome, closedIso, closingRate: view?.derived.currentRate };
       })
       .filter((e): e is ArchiveEntry => e !== null)
       .sort((a, b) => b.asset.openDate.localeCompare(a.asset.openDate));
@@ -134,7 +129,6 @@ export default function ArchiveScreen() {
           <>
             <Text style={styles.hint}>
               Смахните запись влево — удалить навсегда, вправо — восстановить
-              {entries.some((e) => e.isStale) ? '. Просроченные — нажмите, чтобы решить, что дальше' : ''}
             </Text>
             <View style={styles.list}>
               {entries.map((entry) => (
@@ -165,12 +159,10 @@ function ArchiveRow({
   onDelete: (id: string, name: string) => void;
   onOpen: () => void;
 }) {
-  const { asset, instrument, organization, snapshot, isStale, outcome, closedIso, closingRate } = entry;
+  const { asset, instrument, organization, snapshot, outcome, closedIso, closingRate } = entry;
   const swipeRef = useRef<SwipeableMethods>(null);
-  const statusLabel = isStale ? 'Просрочен, ждёт решения' : 'Закрыт';
   // Ставка на момент закрытия (из снимка), а не на момент открытия — если она
   // менялась при жизни актива, тут должна остаться та, что реально действовала.
-  // Для «зависших» (ещё active) снимка нет — берём как есть, у них ставка живая.
   const frozenRate = closingRate ?? snapshot?.derived.currentRate ?? asset.rate;
 
   const row = (
@@ -192,17 +184,15 @@ function ArchiveRow({
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <Text style={styles.rowAmount}>{formatMoney(asset.amount, { currency: asset.currency })}</Text>
-          <View style={[styles.statusPill, isStale && styles.statusPillWarning]}>
-            <Text style={[styles.statusPillText, isStale && styles.statusPillTextWarning]}>{statusLabel}</Text>
+          <View style={styles.statusPill}>
+            <Text style={styles.statusPillText}>Закрыт</Text>
           </View>
         </View>
       </View>
 
       {/* Заработано/налог — из снимка на момент закрытия (решение #8), не
-          пересчитываем на сегодня: деньги ушли, дальше проценты не идут.
-          У «зависших» (ещё active, просто просрочен) снимка нет — они ещё
-          не закрыты, эта сводка для них не про историю, а про текущее. */}
-      {!isStale && outcome ? (
+          пересчитываем на сегодня: деньги ушли, дальше проценты не идут. */}
+      {outcome ? (
         <View style={styles.metaRow}>
           <Text style={styles.metaDates} numberOfLines={1}>
             {formatDateShort(asset.openDate)}{closedIso ? ` → ${formatDateShort(closedIso)}` : ''}
@@ -215,28 +205,6 @@ function ArchiveRow({
       ) : null}
     </Pressable>
   );
-
-  // «Зависшие» (просрочены, но формально ещё active) — восстанавливать нечего,
-  // они и так активны; тут только удалить целиком, решение принимается тапом
-  // по строке (открывает актив с баннером Продлить/Закрыть).
-  if (isStale) {
-    return (
-      <Swipeable
-        ref={swipeRef}
-        overshootRight={false}
-        friction={1.7}
-        rightThreshold={72}
-        onSwipeableWillOpen={() => {
-          swipeRef.current?.close();
-          warnBuzz();
-          onDelete(asset.id, instrument.name);
-        }}
-        renderRightActions={() => <SwipeHint icon="trash-can-outline" color={tokens.semantic.negative} />}
-      >
-        {row}
-      </Swipeable>
-    );
-  }
 
   return (
     <Swipeable
@@ -304,8 +272,6 @@ const styles = StyleSheet.create({
     backgroundColor: tokens.surface.neutral,
   },
   statusPillText: { fontSize: tokens.typography.micro, color: tokens.text.tertiary, fontWeight: '500' },
-  statusPillWarning: { backgroundColor: hexToRgba(tokens.semantic.warning, 0.14) },
-  statusPillTextWarning: { color: tokens.semantic.warning },
 
   swipeHint: { width: 88, alignItems: 'center', justifyContent: 'center' },
   swipeHintBox: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },

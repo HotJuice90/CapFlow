@@ -2,7 +2,7 @@ import type { Asset, FinancialInstrument, Organization } from '@/domain/types';
 import { emptyAppData, type AppData } from '@/storage/types';
 import { accrualSeries } from '@/calc';
 import { defaultHistoryYear, historyYear, historyYears, isDuePending, type HistoryYear } from './history';
-import { analyticsSummary, isPastYearMatured, monthlyIncomeHistory } from './selectors';
+import { analyticsSummary, monthlyIncomeHistory } from './selectors';
 
 const org = (id: string): Organization => ({ id, name: `Банк ${id}`, type: 'Банк', color: '#000000' });
 const deposit: FinancialInstrument = {
@@ -90,7 +90,6 @@ describe('какие инструменты попадают в год', () => {
 
   test('просроченный незакрытый есть в своём году', () => {
     const a = mk('late', 'dep', '2026-02-01', { endDate: '2026-10-01' });
-    expect(isPastYearMatured(a, deposit, now)).toBe(true);
     const data = make([a]);
     const r = row(historyYear(data, 2026, now), 'late')!;
     expect(r.earned).toBeGreaterThan(0);

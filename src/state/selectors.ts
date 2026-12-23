@@ -1,5 +1,5 @@
 import type { Asset, AssetView, CurrencyCode, FinancialInstrument, Goal, Organization, PayoutRecord, Snapshot, TaxYearRecord } from '@/domain/types';
-import { accrualSeries, calculate, paidIncomeSeries, payoutBoundaryDates, yearSegments, AGENT_REGIME_FROM, calcAssetTax, calcTax, daysInYear, diffDays, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, isAgentYear, isPlatformTaxed, parseLocal } from '@/calc';
+import { accrualSeries, calculate, paidIncomeSeries, paidOutBeforeEnd, payoutBoundaryDates, yearSegments, AGENT_REGIME_FROM, calcAssetTax, calcTax, daysInYear, diffDays, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, isAgentYear, isPlatformTaxed, parseLocal } from '@/calc';
 import type { AppData } from '@/storage/types';
 import type { KeyRatePoint } from '@/domain/keyRateHistory';
 import { tokens } from '@/theme';
@@ -29,20 +29,6 @@ const CURRENCY_COLOR: Record<string, string> = {
  *  перепечатывал) — теперь это настоящая сумма записей, а не производная разница. */
 export function freeCapitalBalance(data: AppData): number {
   return data.freeCapitalEntries.reduce((sum, e) => sum + convert(e.amount, e.currency, data), 0);
-}
-
-/**
- * Просрочен (срок вышел, но актив ещё не закрыт/архивирован руками) И это
- * случилось в ПРОШЛОМ календарном году — на текущих экранах такое не
- * показываем вообще, только в истории/архиве. В ТЕКУЩЕМ году просроченный
- * актив продолжает жить как обычно (с пометкой «нужно решение» в UI).
- */
-export function isPastYearMatured(asset: Asset, instrument: FinancialInstrument, now: Date = new Date()): boolean {
-  if (instrument.behavior !== 'term' || asset.status !== 'active' || !asset.endDate) return false;
-  const nowIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  if (diffDays(nowIso, asset.endDate) > 0) return false; // срок ещё не наступил
-  const endYear = parseInt(asset.endDate.slice(0, 4), 10);
-  return endYear < now.getFullYear();
 }
 
 /** Активы в статусе active, развёрнутые в AssetView с расчётами. */
@@ -80,7 +66,6 @@ function buildAssetViewsUncached(data: AppData, now: Date): AssetView[] {
     if (asset.status !== 'active') continue;
     const instrument = instrById.get(asset.instrumentId);
     if (!instrument) continue;
-    if (isPastYearMatured(asset, instrument, now)) continue;
     const organization = orgById.get(instrument.organizationId);
     if (!organization) continue;
     active.push({ asset, instrument, organization });
@@ -154,9 +139,8 @@ function annualIncomesByYear(
 
 /**
  * Найти AssetView конкретного актива по id НАПРЯМУЮ, в обход фильтров
- * buildAssetViews (активный/просрочен-прошлый-год) — чтобы страница актива
- * всегда открывалась, даже если в списках/сводках он сейчас не показывается
- * (закрыт, архивный, или просрочен и «спрятан» с прошлого года).
+ * buildAssetViews — чтобы страница актива всегда открывалась, даже если в
+ * списках/сводках он сейчас не показывается (закрыт или архивный).
  */
 export function findAssetView(data: AppData, id: string | undefined, now: Date = new Date()): AssetView | undefined {
   if (!id) return undefined;
@@ -487,7 +471,6 @@ export function assetYearIncomes(data: AppData, now: Date = new Date()): AssetYe
   const out: AssetYearIncome[] = [];
 
   for (const { asset, instrument, openDate, closedAt } of items) {
-    if (isPastYearMatured(asset, instrument, now)) continue;
     const from = openDate > yearStart ? openDate : yearStart;
     const factEnd = closedAt && closedAt < now ? closedAt : now;
 
@@ -1265,7 +1248,7 @@ export interface AssetOutcome {
   termIncome?: number;
   /** …и налог с него… */
   termTax?: number;
-  /** …и сумма, которая придёт в конце срока. */
+  /** …и сумма, которая придёт в последний день: тело и последняя выплата. */
   atMaturity?: number;
 }
 
@@ -1315,8 +1298,14 @@ export function assetOutcome(view: AssetView, data: AppData, asOf: string, now: 
     const term = lifeTax(view, data, derived.incomeTotalTerm, endYear, now, true);
     outcome.termIncome = derived.incomeTotalTerm;
     outcome.termTax = term.tax;
-    outcome.atMaturity = (derived.maturityValue ?? asset.amount + derived.incomeTotalTerm)
-      - (isPlatformTaxed(asset, instrument, endYear) ? Math.max(0, term.platform - taxPaid) : 0);
+    // Выплаченное раньше уже ушло на карту: в последний день придёт тело и
+    // последняя выплата. Площадка удержит налог тоже только с неё.
+    const sent = paidOutBeforeEnd(asset, instrument);
+    const lastTax = sent > 0
+      ? term.platform * Math.max(0, 1 - sent / derived.incomeTotalTerm)
+      : Math.max(0, term.platform - taxPaid);
+    outcome.atMaturity = (derived.maturityValue ?? asset.amount + derived.incomeTotalTerm) - sent
+      - (isPlatformTaxed(asset, instrument, endYear) ? lastTax : 0);
   }
   return outcome;
 }
@@ -2343,7 +2332,6 @@ function incomeRunRateOn(data: AppData, day: Date): number {
     if (a.status !== 'active') continue;
     const instrument = instrById.get(a.instrumentId);
     if (!instrument) continue;
-    if (isPastYearMatured(a, instrument, day)) continue;
     if (parseLocal(a.openDate) > day) continue;
     if (a.endDate && parseLocal(a.endDate) < day) continue;
     const derived = calculate(a, instrument, data.params, day, 0);
@@ -2372,8 +2360,7 @@ export function incomeRunRateSeries(data: AppData, days = 30, now: Date = new Da
     for (let k = 0; k < dayList.length; k++) {
       const day = dayList[k];
       // Те же границы, что и раньше: до открытия и после окончания актив в
-      // темп не входит, а активы, просроченные с прошлого года, — вообще.
-      if (isPastYearMatured(a, instrument, day)) continue;
+      // темп не входит.
       if (parseLocal(a.openDate) > day) continue;
       if (a.endDate && parseLocal(a.endDate) < day) continue;
       series[k] += convert(points[k].incomePerDay, a.currency, data);

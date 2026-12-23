@@ -1,6 +1,6 @@
 import type { Asset, FinancialInstrument, Organization } from '@/domain/types';
 import { emptyAppData } from '@/storage/types';
-import { assetOutcome, findAssetView, idleCapital, computeTaxYearRecord, buildAssetViews, isPastYearMatured, analyticsSummary, assetTimeline, incomeRunRateSeries, capitalHistorySeries, monthlyIncomeHistory, earnedInPeriod, assetYearIncomes, taxByInstrument, nearestEvent, monthlyTaxForecast } from './selectors';
+import { assetOutcome, findAssetView, idleCapital, computeTaxYearRecord, buildAssetViews, analyticsSummary, assetTimeline, incomeRunRateSeries, capitalHistorySeries, monthlyIncomeHistory, earnedInPeriod, assetYearIncomes, taxByInstrument, nearestEvent, monthlyTaxForecast } from './selectors';
 import { accrualSeries, calculate, diffDays } from '@/calc';
 
 const depositInstrument: FinancialInstrument = {
@@ -224,7 +224,7 @@ describe('analyticsSummary — разбивка налога года на «у�
   });
 });
 
-describe('isPastYearMatured / buildAssetViews — просроченный вклад прошлого года', () => {
+describe('buildAssetViews — просроченный незакрытый вклад', () => {
   const org: Organization = { id: 'o1', name: 'Тест-Банк', type: 'Банк', color: '#000000' };
   const matured: Asset = {
     id: 'm1',
@@ -245,24 +245,16 @@ describe('isPastYearMatured / buildAssetViews — просроченный вк�
 
   test('срок вышел в ЭТОМ же году — остаётся видимым (просто просрочен)', () => {
     const sameYearNow = new Date('2025-08-01');
-    expect(isPastYearMatured(matured, depositInstrument, sameYearNow)).toBe(false);
     expect(buildAssetViews(dataWithMatured, sameYearNow)).toHaveLength(1);
   });
 
-  test('срок вышел в ПРОШЛОМ году — пропадает из текущих расчётов', () => {
+  test('срок вышел в ПРОШЛОМ году — остаётся в капитале, как и на графике', () => {
     const nextYearNow = new Date('2026-01-15');
-    expect(isPastYearMatured(matured, depositInstrument, nextYearNow)).toBe(true);
-    expect(buildAssetViews(dataWithMatured, nextYearNow)).toHaveLength(0);
-  });
-
-  test('закрытый/архивный актив не считается «просроченным» — его и так не видно (обычный фильтр по статусу)', () => {
-    const closed: Asset = { ...matured, status: 'closed' };
-    expect(isPastYearMatured(closed, depositInstrument, new Date('2026-01-15'))).toBe(false);
-  });
-
-  test('срок ещё не наступил — не просрочен', () => {
-    const future: Asset = { ...matured, endDate: '2099-01-01' };
-    expect(isPastYearMatured(future, depositInstrument, new Date('2026-01-15'))).toBe(false);
+    expect(buildAssetViews(dataWithMatured, nextYearNow)).toHaveLength(1);
+    expect(idleCapital(dataWithMatured, nextYearNow).count).toBe(1);
+    expect(assetYearIncomes(dataWithMatured, nextYearNow)).toEqual([]);
+    expect(capitalHistorySeries(dataWithMatured, 'year', nextYearNow).at(-1))
+      .toBeCloseTo(buildAssetViews(dataWithMatured, nextYearNow)[0].derived.currentValue, 4);
   });
 });
 
@@ -845,7 +837,7 @@ describe('assetOutcome', () => {
     const data = { ...base, assets: [active] };
     const o = assetOutcome(findAssetView(data, 'ap', new Date(2026, 6, 1))!, data, '2026-07-01');
     expect(Math.round(o.termIncome!)).toBe(48_048);
-    expect(Math.round(o.atMaturity!)).toBe(2_548_048);
+    expect(Math.round(o.atMaturity!)).toBe(2_524_418); // тело и последняя выплата, за июль
     expect(o.earned).toBeLessThan(o.termIncome!);
   });
 });

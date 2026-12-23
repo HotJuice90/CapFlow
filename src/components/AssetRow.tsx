@@ -110,7 +110,7 @@ export function AssetRow({ view }: { view: AssetView }) {
             до окончания — залит целиком: срок рядом. */}
         {isMatured ? (
           <View style={[styles.pill, styles.pillWarn, styles.pillEnd]}>
-            <Text style={[styles.pillText, styles.pillWarnText]}>Истёк срок</Text>
+            <Text style={[styles.pillText, styles.pillWarnText]}>Нужно решение</Text>
           </View>
         ) : derived.daysRemaining !== undefined ? (
           <View style={[styles.pill, soon ? styles.pillSoon : styles.pillTerm, styles.pillEnd]}>
