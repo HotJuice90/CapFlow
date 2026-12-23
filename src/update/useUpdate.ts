@@ -104,14 +104,14 @@ export function useUpdateFlow() {
       setInfo(res);
       setStage(res.available ? 'available' : 'uptodate');
     } catch {
-      setError('Не удалось проверить. Проверьте интернет и попробуйте позже.');
+      setError('Не удалось проверить обновления. Проверьте интернет и повторите попытку.');
       setStage('error');
     }
   }, []);
 
   const download = useCallback(async () => {
     if (!info?.apkUrl) {
-      setError('В релизе нет APK-файла — обновитесь вручную со страницы релиза.');
+      setError('Файл обновления не найден. Повторите попытку позже или откройте страницу релиза.');
       setStage('error');
       return;
     }
@@ -128,7 +128,7 @@ export function useUpdateFlow() {
     } catch {
       // Отмену пользователем за ошибку не считаем.
       if (handle.current === h) {
-        setError('Скачивание не удалось. Проверьте интернет и место на устройстве.');
+        setError('Не удалось скачать. Проверьте интернет и свободное место на устройстве.');
         setStage('error');
       }
     } finally {

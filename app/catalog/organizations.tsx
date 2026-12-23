@@ -12,6 +12,7 @@ import { useData } from '@/state/DataContext';
 import { appAlert } from '@/lib/dialog';
 import { tapBuzz, warnBuzz } from '@/lib/haptics';
 import { ORG_TYPES, type Organization } from '@/domain/types';
+import { plural } from '@/format';
 import { tokens, font, hexToRgba } from '@/theme';
 import { boxShadow } from '@/theme/shadow';
 
@@ -53,7 +54,7 @@ export default function OrganizationsScreen() {
   const handleDelete = (org: Organization) => {
     const count = data.instruments.filter((i) => i.organizationId === org.id).length;
     if (count > 0) {
-      appAlert('Нельзя удалить', `У «${org.name}» ${count} инструмент(ов). Сначала удалите или перенесите их.`);
+      appAlert('Нельзя удалить', `У «${org.name}» ${count} ${plural(count, ['инструмент', 'инструмента', 'инструментов'])}. Сначала удалите или перенесите ${count === 1 ? 'его' : 'их'}.`);
       return;
     }
     appAlert('Удалить площадку?', 'Действие необратимо.', [

@@ -4,7 +4,7 @@ import type { AppData } from '@/storage/types';
 import type { KeyRatePoint } from '@/domain/keyRateHistory';
 import { tokens } from '@/theme';
 import { uid } from '@/utils/id';
-import { CURRENCY_SYMBOL } from '@/format';
+import { CURRENCY_SYMBOL, pluralDays } from '@/format';
 import { maxKeyRateForYear } from '@/rates/keyRate';
 import { buildHistoryItems, closedDateFallback, convert, crossRate, effectiveRate, startOfDay, type HistoryItem } from './base';
 import { dataForYear, frozenYearParams, payoutTax, taxContextFor, taxCurve, taxFreeLimitOf, taxParamsIn, taxYear as taxYearOf, type TaxPoint } from './taxYear';
@@ -979,8 +979,8 @@ export function insights(data: AppData, now: Date = new Date()): Insight[] {
   if (ending && (ending.derived.daysRemaining ?? 0) <= 14) {
     out.push({
       icon: 'event-available',
-      title: 'Скоро освобождается капитал',
-      text: `Через ${ending.derived.daysRemaining} дн. заканчивается «${ending.instrument.name}». Освободится ${Math.round(ending.asset.amount).toLocaleString('ru-RU')} ${ending.asset.currency === 'RUB' ? '₽' : ending.asset.currency}.`,
+      title: (ending.derived.daysRemaining ?? 0) > 0 ? 'Скоро освободятся деньги' : 'Деньги можно забрать',
+      text: `${(ending.derived.daysRemaining ?? 0) > 0 ? `Через ${ending.derived.daysRemaining} ${pluralDays(ending.derived.daysRemaining ?? 0)} заканчивается «${ending.instrument.name}». Освободится` : `Срок «${ending.instrument.name}» закончился. Можно забрать`} ${Math.round(ending.asset.amount).toLocaleString('ru-RU')} ${ending.asset.currency === 'RUB' ? '₽' : ending.asset.currency}.`,
     });
   }
 
@@ -990,7 +990,7 @@ export function insights(data: AppData, now: Date = new Date()): Insight[] {
     out.push({
       icon: 'emoji-events',
       title: `${orgBest.orgName} приносит на ${Math.round(orgBest.deltaPct)}% больше`,
-      text: `среди ваших ${TYPE_LABEL_GENITIVE[orgBest.typeId] ?? 'активов'}`,
+      text: `Если сравнить со средней ставкой остальных ваших ${TYPE_LABEL_GENITIVE[orgBest.typeId] ?? 'активов'}.`,
     });
   }
 
@@ -1001,13 +1001,13 @@ export function insights(data: AppData, now: Date = new Date()): Insight[] {
       out.push({
         icon: 'trending-up',
         title: 'Портфель обгоняет ключевую',
-        text: `Средняя ставка ${s.avgRate.toFixed(1).replace('.', ',')}% — это +${s.premiumToKeyRate.toFixed(1).replace('.', ',')}% к ключевой ставке ЦБ.`,
+        text: `Средняя ставка ${s.avgRate.toFixed(1).replace('.', ',')}% — это на ${s.premiumToKeyRate.toFixed(1).replace('.', ',')} п. п. выше ключевой ставки ЦБ.`,
       });
     } else {
       out.push({
         icon: 'trending-down',
         title: 'Доходность ниже ключевой',
-        text: `Средняя ставка портфеля ниже ключевой на ${Math.abs(s.premiumToKeyRate).toFixed(1).replace('.', ',')}%. Возможно, стоит пересмотреть инструменты.`,
+        text: `Средняя ставка портфеля ниже ключевой на ${Math.abs(s.premiumToKeyRate).toFixed(1).replace('.', ',')} п. п. Возможно, стоит пересмотреть инструменты.`,
       });
     }
   }
@@ -1021,8 +1021,8 @@ export function insights(data: AppData, now: Date = new Date()): Insight[] {
     if (grand > 0 && free / grand >= 0.1) {
       out.push({
         icon: 'savings',
-        title: 'Есть свободный капитал',
-        text: `${Math.round(free).toLocaleString('ru-RU')} ${CURRENCY_SYMBOL[data.settings.defaultCurrency]} ещё не работает — можно разместить и получать доход.`,
+        title: 'Есть свободные деньги',
+        text: `${Math.round(free).toLocaleString('ru-RU')} ${CURRENCY_SYMBOL[data.settings.defaultCurrency]} ещё не работают. Их можно разместить и получать доход.`,
       });
     }
   }
@@ -1038,7 +1038,7 @@ export function insights(data: AppData, now: Date = new Date()): Insight[] {
       out.push({
         icon: 'warning',
         title: 'Капитал сосредоточен в одном месте',
-        text: `${Math.round(topShare * 100)}% в «${top.label}» — если с площадкой что-то случится, риск выше.`,
+        text: `В «${top.label}» лежит ${Math.round(topShare * 100)}% капитала. Если с площадкой что-то случится, пострадает большая его часть.`,
       });
     }
   }

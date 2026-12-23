@@ -162,7 +162,7 @@ export default function TaxScreen() {
               <MaterialIcons name="chevron-right" size={22} color={tokens.text.tertiary} />
             </Pressable>
             <Text style={styles.footnote}>
-              Считается по твоим активам. Это оценка, а не официальный расчёт ФНС.
+              Считается по вашим активам. Это оценка, а не официальный расчёт ФНС.
             </Text>
           </>
         ) : null}

@@ -591,7 +591,7 @@ export default function ConverterScreen() {
           <Text style={s.updatedText}>Курс: ЦБ РФ</Text>
           <Pressable style={s.footerRight} onPress={doRefresh} disabled={refreshing}>
             <Text style={s.updatedText}>
-              {refreshing ? 'Обновляю…' : `Обновлено: ${data.ratesUpdatedAt ? timeAgo(data.ratesUpdatedAt) : '—'}`}
+              {refreshing ? 'Обновляю…' : data.ratesUpdatedAt ? `Обновлено: ${timeAgo(data.ratesUpdatedAt)}` : 'Ещё не обновлялся'}
             </Text>
             <SpinIcon spinning={refreshing}>
               <RefreshIcon size={13} color={tokens.text.tertiary} />
@@ -650,7 +650,7 @@ export default function ConverterScreen() {
             ) : (
               <View style={s.emptyChart}>
                 <Text style={s.emptyChartText}>
-                  График появится по мере ежедневных обновлений.{'\n'}Можно загрузить сразу историю за 30 дней.
+                  График строится по ежедневным курсам.{'\n'}Можно сразу загрузить историю за 30 дней.
                 </Text>
                 <Pressable style={s.loadHistBtn} onPress={doBackfill} disabled={loadingHist}>
                   {loadingHist
@@ -757,7 +757,7 @@ export default function ConverterScreen() {
         <View style={s.depResultHeader}>
           <Text style={s.depResultTitle}>Доход за срок</Text>
           <View style={s.depCapRow}>
-            <Text style={s.depCapLabel}>Капит.</Text>
+            <Text style={s.depCapLabel}>Капитализация</Text>
             <Toggle
               value={depMode === 'compound'}
               onChange={(v) => { tapBuzz(); setDepMode(v ? 'compound' : 'simple'); }}
@@ -774,7 +774,7 @@ export default function ConverterScreen() {
           <View style={s.depResultRight}>
             <Text style={s.depResultValue}>{formatMoney(Math.max(0, depGross), { currency: base })}</Text>
             <Text style={s.depResultTaxHint}>
-              {depTax > 0 ? `Возможный налог: ${formatMoney(depTax, { currency: base })}` : 'Налог: не облагается'}
+              {depTax > 0 ? `Возможный налог: ${formatMoney(depTax, { currency: base })}` : 'Без налога'}
             </Text>
           </View>
         </View>
@@ -840,7 +840,7 @@ export default function ConverterScreen() {
             {/* Вторая величина — не поле, а ответ: в обычном режиме сколько
                 останется, в режиме «сверху» — сколько выставить. */}
             <View style={s.col}>
-              <Text style={s.depColLabel}>{taxOnTop ? 'Выставить' : 'Останется'}</Text>
+              <Text style={s.depColLabel}>{taxOnTop ? 'С налогом' : 'Останется'}</Text>
               <View style={s.depColGroup}>
                 <Text style={s.taxOtherValue} numberOfLines={1} adjustsFontSizeToFit>
                   {formatMoney(Math.max(0, taxOther), { currency: base, kopecks: 'hide' })}
@@ -854,7 +854,7 @@ export default function ConverterScreen() {
         <View style={s.depResultHeader}>
           <Text style={s.depResultTitle}>Налог</Text>
           <View style={s.depCapRow}>
-            <Text style={s.depCapLabel}>Сверху</Text>
+            <Text style={s.depCapLabel}>Сверх суммы</Text>
             <Toggle
               value={taxOnTop}
               onChange={(v) => { tapBuzz(); setTaxOnTop(v); }}

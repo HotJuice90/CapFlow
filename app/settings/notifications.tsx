@@ -18,7 +18,7 @@ export default function NotificationsScreen() {
             <MaterialIcons name="notifications-none" size={32} color={tokens.accent.base} />
           </View>
           <Text style={styles.title}>Скоро</Text>
-          <Text style={styles.text}>Напоминания об окончании вкладов и важных событиях добавим после базового релиза.</Text>
+          <Text style={styles.text}>Здесь появятся напоминания об окончании вкладов и других событиях.</Text>
         </Card>
       </ScrollView>
     </ScreenBackground>

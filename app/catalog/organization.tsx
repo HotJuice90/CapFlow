@@ -15,6 +15,7 @@ import { ORG_TYPES, type Organization } from '@/domain/types';
 import { BANKS, BRAND_COLORS } from '@/domain/banks';
 import { FILTER_ICON, FILTER_COLOR } from './organizations';
 import { appAlert } from '@/lib/dialog';
+import { plural } from '@/format';
 import { tokens, font, hexToRgba } from '@/theme';
 import { boxShadow } from '@/theme/shadow';
 import { tapBuzz, successBuzz } from '@/lib/haptics';
@@ -79,7 +80,7 @@ export default function OrganizationFormScreen() {
     // уже существующей площадки есть инструменты — их лого сменится задним числом.
     const duplicate = data.organizations.find((o) => !o.archived && o.logo === bank.id && o.id !== editing?.id);
     if (duplicate) {
-      appAlert('Уже добавлено', `«${duplicate.name}» уже есть в списке площадок. Открыть её вместо создания новой?`, [
+      appAlert('Уже добавлено', `«${duplicate.name}» уже есть в списке площадок. Открыть её?`, [
         { text: 'Отмена', style: 'cancel' },
         { text: 'Открыть', onPress: () => router.replace(`/catalog/organization?id=${duplicate.id}`) },
       ]);
@@ -88,7 +89,7 @@ export default function OrganizationFormScreen() {
     if (editing && instrumentCount > 0 && bank.id !== editing.logo) {
       appAlert(
         'Сменить банк площадки?',
-        `На этой площадке уже ${instrumentCount} инструмент(ов) — они останутся здесь, но лого и название площадки изменятся на «${bank.name}».`,
+        `Логотип и название изменятся на «${bank.name}». Инструменты площадки останутся на месте.`,
         [
           { text: 'Отмена', style: 'cancel' },
           { text: 'Сменить', onPress: () => applyBank(bank) },
@@ -102,7 +103,7 @@ export default function OrganizationFormScreen() {
   const pickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      appAlert('Нет доступа', 'Разреши доступ к галерее в настройках телефона, чтобы загрузить фото.');
+      appAlert('Нет доступа', 'Разрешите доступ к галерее в настройках телефона, чтобы загрузить логотип.');
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -151,7 +152,7 @@ export default function OrganizationFormScreen() {
   const onDelete = () => {
     if (!editing) return;
     if (instrumentCount > 0) {
-      appAlert('Нельзя удалить', `У этой площадки ${instrumentCount} инструмент(ов). Сначала удалите или перенесите их.`);
+      appAlert('Нельзя удалить', `У этой площадки ${instrumentCount} ${plural(instrumentCount, ['инструмент', 'инструмента', 'инструментов'])}. Сначала удалите или перенесите ${instrumentCount === 1 ? 'его' : 'их'}.`);
       return;
     }
     appAlert('Удалить площадку?', 'Действие необратимо.', [
@@ -243,7 +244,7 @@ export default function OrganizationFormScreen() {
                 );
               })}
               {filteredBanks.length === 0 ? (
-                <Text style={styles.bankEmpty}>Не нашли — переключитесь на «Свою»</Text>
+                <Text style={styles.bankEmpty}>Нет в каталоге? Выберите вкладку «Своя»</Text>
               ) : null}
             </View>
 
@@ -274,12 +275,12 @@ export default function OrganizationFormScreen() {
               <View style={styles.logoActions}>
                 <Pressable style={styles.uploadBtn} onPress={pickImage}>
                   <MaterialIcons name="add-a-photo" size={16} color={tokens.accent.base} />
-                  <Text style={styles.uploadText}>{customImageUri ? 'Заменить лого' : 'Загрузить лого'}</Text>
+                  <Text style={styles.uploadText}>{customImageUri ? 'Заменить логотип' : 'Загрузить логотип'}</Text>
                 </Pressable>
                 {customImageUri ? (
                   <Pressable onPress={() => setCustomImageUri(undefined)} hitSlop={8} style={styles.removePhotoBtn}>
                     <MaterialIcons name="close" size={16} color={tokens.text.tertiary} />
-                    <Text style={styles.removePhotoText}>Убрать лого</Text>
+                    <Text style={styles.removePhotoText}>Убрать логотип</Text>
                   </Pressable>
                 ) : null}
               </View>

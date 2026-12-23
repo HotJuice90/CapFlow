@@ -37,7 +37,7 @@ export default function TaxBreakdown() {
         contentContainerStyle={{ paddingBottom: insets.bottom + tokens.spacing.lg }}
       >
         {isAgentYear(year) || year < nowYear ? <YearCalc year={year} /> : <CurrentOldYear />}
-        <Text style={st.disclaimer}>Считается по твоим активам. Это оценка, а не официальный расчёт ФНС.</Text>
+        <Text style={st.disclaimer}>Считается по вашим активам. Это оценка, а не официальный расчёт ФНС.</Text>
       </ScrollView>
     </View>
   );
@@ -68,7 +68,7 @@ function YearCalc({ year }: { year: number }) {
   const why = ty.agent && owes
     ? [
         banks.length > 1 ? 'Каждый банк видит только свои проценты и вычитает лимит целиком. ФНС сложит всё и вычтет его один раз.' : null,
-        highRate ? 'Банк не знает о других твоих доходах и берёт налог по меньшей ставке. Разницу досчитает ФНС.' : null,
+        highRate ? 'Банк не знает о других ваших доходах и берёт налог по меньшей ставке. Разницу досчитает ФНС.' : null,
       ].filter(Boolean).join(' ')
     : '';
 

@@ -60,7 +60,7 @@ export function pluralDays(n: number): string {
   return 'дней';
 }
 
-function plural(n: number, forms: [string, string, string]): string {
+export function plural(n: number, forms: [string, string, string]): string {
   const abs = Math.abs(n) % 100;
   const last = abs % 10;
   if (abs > 10 && abs < 20) return forms[2];

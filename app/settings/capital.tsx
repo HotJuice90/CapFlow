@@ -171,13 +171,13 @@ export default function CapitalScreen() {
         {entries.length > 0 ? (
           <>
             <Text style={styles.section}>История</Text>
-            <Text style={styles.hint}>Смахните влево — изменить, вправо — удалить</Text>
+            <Text style={styles.hint}>Смахните запись влево — удалить, вправо — изменить</Text>
             {entries.map((e) => (
               <EntryRow key={e.id} entry={e} onDelete={onDelete} />
             ))}
           </>
         ) : (
-          <Text style={styles.emptyHint}>Записей пока нет — добавь первую движением выше.</Text>
+          <Text style={styles.emptyHint}>Записей пока нет. Добавьте первую в форме выше.</Text>
         )}
       </ScrollView>
     </ScreenBackground>

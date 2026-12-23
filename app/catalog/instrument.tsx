@@ -19,6 +19,7 @@ import type {
   PayoutPeriod,
 } from '@/domain/types';
 import { appAlert } from '@/lib/dialog';
+import { plural } from '@/format';
 import { tokens, font, hexToRgba } from '@/theme';
 import { uid } from '@/utils/id';
 
@@ -110,7 +111,7 @@ export default function InstrumentFormScreen() {
   const onDelete = () => {
     if (!editing) return;
     if (assetCount > 0) {
-      appAlert('Нельзя удалить', `На этом инструменте открыто ${assetCount} актив(ов). Сначала закройте или перенесите их.`);
+      appAlert('Нельзя удалить', `У этого инструмента ${assetCount} ${plural(assetCount, ['актив', 'актива', 'активов'])} вместе с закрытыми. Сначала удалите или перенесите ${assetCount === 1 ? 'его' : 'их'}.`);
       return;
     }
     appAlert('Удалить инструмент?', 'Действие необратимо.', [
@@ -208,8 +209,8 @@ export default function InstrumentFormScreen() {
               label="Проценты по умолчанию"
               value={capitalization}
               options={[
-                { label: 'Простой %', value: 'none' },
-                { label: 'Капитализация', value: 'capitalize' },
+                { label: 'Простые', value: 'none' },
+                { label: 'С капитализацией', value: 'capitalize' },
               ]}
               onChange={(v) => setCapitalization(v as CapitalizationMode)}
             />
@@ -220,7 +221,7 @@ export default function InstrumentFormScreen() {
             options={PAYOUT_OPTIONS}
             placeholder="Не указан"
             onChange={(v) => setPayoutPeriod(v as PayoutPeriod)}
-            hint={needsPayout ? 'Нужен для капитализации — без него не посчитать начисление' : undefined}
+            hint={needsPayout ? 'Без него не посчитать капитализацию' : undefined}
           />
           {showFlowToggles ? (
             <>

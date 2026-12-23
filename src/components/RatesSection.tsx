@@ -71,7 +71,7 @@ export function RatesSection() {
 
       <View style={styles.cardHeader}>
         <Text style={styles.cardTitle}>Курс ЦБ РФ</Text>
-        <Text style={styles.cardSubtitle}>Обновлено {timeAgo(data.ratesUpdatedAt)}</Text>
+        <Text style={styles.cardSubtitle}>{data.ratesUpdatedAt ? `Обновлено ${timeAgo(data.ratesUpdatedAt)}` : 'Ещё не обновлялся'}</Text>
       </View>
       <View style={styles.list}>
         {currencies.map((code) => {
@@ -106,7 +106,7 @@ export function RatesSection() {
         ) : (
           <MaterialIcons name="history" size={16} color={tokens.text.tertiary} />
         )}
-        <Text style={styles.rebuildText}>{rebuilding ? 'Пересобираю…' : 'Пересобрать историю курсов'}</Text>
+        <Text style={styles.rebuildText}>{rebuilding ? 'Загружаю…' : 'Загрузить историю заново'}</Text>
       </Pressable>
     </>
   );

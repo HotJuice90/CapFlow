@@ -107,7 +107,7 @@ export default function AssetScreen() {
 
   const onDuplicate = () => {
     if (!id) return;
-    appAlert('Дублировать актив?', 'Откроется копия с этими же параметрами — поменяйте что нужно перед сохранением.', [
+    appAlert('Дублировать актив?', 'Откроется копия с теми же параметрами. Перед сохранением их можно изменить.', [
       { text: 'Отмена', style: 'cancel' },
       { text: 'Дублировать', onPress: () => router.push(`/asset/form?duplicateFrom=${id}`) },
     ]);
@@ -159,7 +159,7 @@ export default function AssetScreen() {
     if (payout <= 0) { await finish(false); return; }
     appAlert(
       'Вернуть деньги в свободные?',
-      `${formatMoney(payout, { currency: view.asset.currency })} добавим в ленту свободных денег на ${formatDateShort(closeIso)}. Если вывел не себе, а сразу переложил — выбери «Не возвращать» и заведи новый актив.`,
+      `${formatMoney(payout, { currency: view.asset.currency })} запишем в свободные деньги, дата — ${formatDateShort(closeIso)}. Если вы сразу переложили их в другой актив, выберите «Не возвращать» и добавьте этот актив отдельно.`,
       [
         { text: 'Не возвращать', onPress: () => { void finish(false); } },
         { text: 'Вернуть', onPress: () => { void finish(true); } },
@@ -170,7 +170,7 @@ export default function AssetScreen() {
   // одно действие: всё закрытое и так уходит в архив. Остался один путь.
   const onClose = () => {
     if (!id) return;
-    appAlert('Закрыть актив?', 'Уйдёт в архив и перестанет участвовать в текущем капитале.', [
+    appAlert('Закрыть актив?', 'Он уйдёт в архив и перестанет учитываться в капитале.', [
       { text: 'Отмена', style: 'cancel' },
       { text: 'Закрыть', onPress: askClosedDate },
     ]);
@@ -178,8 +178,8 @@ export default function AssetScreen() {
   const onRestore = () => {
     if (!id) return;
     appAlert(
-      'Вернуть в работу?',
-      'Актив снова станет активным. Если при закрытии деньги ушли в свободные — ту запись в ленте удали вручную, иначе они посчитаются дважды.',
+      'Вернуть актив в работу?',
+      'Он снова будет учитываться в капитале. Если при закрытии деньги ушли в свободные, удалите ту запись вручную, иначе они посчитаются дважды.',
       [
         { text: 'Отмена', style: 'cancel' },
         { text: 'Вернуть', onPress: async () => { await setAssetStatus(id, 'active'); successBuzz(); } },
@@ -1005,13 +1005,13 @@ function TimelineRow({
   const iconColor = isClose || entry.type === 'open' ? tokens.accent.base : entry.isCorrection ? tokens.category.dfa : isUp ? tokens.semantic.positive : tokens.semantic.negative;
 
   const sub = (isPayout
-    ? (entry.payoutAction === 'wallet' ? 'Проценты в кошелёк' : 'Проценты на счёт')
+    ? (entry.payoutAction === 'wallet' ? 'Проценты в свободные' : 'Проценты на счёт')
     : isClose
     ? 'Закрытие'
     : entry.type === 'open'
     ? 'Открытие'
     : entry.isCorrection
-      ? (entry.comment || 'Исправление под факт банка')
+      ? (entry.comment || 'Исправление по данным банка')
       : entry.comment || (isBalance ? (isUp ? 'Пополнение' : entry.withdrawalKind === 'interest' ? 'Вывод процентов' : 'Снятие') : 'Изменение ставки'))
     + (entry.taxWithheld ? ` · налог ${formatMoney(entry.taxWithheld, { currency, kopecks: 'hide' })}` : '');
 

@@ -30,7 +30,7 @@ export function formatAxisLabel(value: number): string {
     // одинаковую подпись. Округляем через целые (×10) ДО форматирования —
     // так граница неоднозначности не достаётся toFixed вовсе.
     const m = Math.round(value / 100_000) / 10;
-    return `${Number.isInteger(m) ? m : m.toFixed(1)}М`;
+    return `${Number.isInteger(m) ? m : m.toFixed(1).replace('.', ',')}М`;
   }
   if (value >= 1_000) return `${Math.round(value / 1000)}К`;
   return String(Math.round(value));

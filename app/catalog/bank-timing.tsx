@@ -198,7 +198,7 @@ export default function BankTimingScreen() {
 
         <Text style={st.footnote}>
           Памятка на {formatDateFull(TIMING_AS_OF)} · {BANK_TIMING.length} {pluralPlatforms(BANK_TIMING.length)}
-          {'\n'}Это сводка, а не условия договора — перед открытием сверяйся с тарифами банка.
+          {'\n'}Это сводка, а не условия договора. Перед открытием сверьтесь с тарифами банка.
         </Text>
       </ScrollView>
     </ScreenBackground>

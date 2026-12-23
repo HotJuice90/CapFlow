@@ -206,7 +206,7 @@ export default function AnalyticsScreen() {
     effTiles.push({
       key: 'top', icon: 'emoji-events', color: tokens.semantic.positive,
       label: 'Лидер\nдохода', sub: summary.topInstrument.name,
-      value: `+${formatMoney(summary.topInstrument.incomePerDay, { currency: cur, kopecks: 'hide' })}/д`,
+      value: `+${formatMoney(summary.topInstrument.incomePerDay, { currency: cur, kopecks: 'hide' })}/день`,
       valueColor: tokens.semantic.positive,
     });
   }
@@ -247,7 +247,7 @@ export default function AnalyticsScreen() {
   if (spread && spread.max > spread.min) {
     effTiles.push({
       key: 'spread', icon: 'height', color: tokens.category.bond,
-      label: 'Вилка\nставок', value: `${formatPercent(spread.min)} – ${formatPercent(spread.max)}`,
+      label: 'Разброс\nставок', value: `${formatPercent(spread.min)}–${formatPercent(spread.max)}`,
     });
   }
   // Капитализация — сколько именно принесло реинвестирование процентов (не
@@ -413,7 +413,7 @@ export default function AnalyticsScreen() {
                   <MaterialIcons name={activeInsight.icon as keyof typeof MaterialIcons.glyphMap} size={22} color={tokens.semantic.warning} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <View style={styles.insightTag}><Text style={styles.insightTagText}>ИНСАЙТ</Text></View>
+                  <View style={styles.insightTag}><Text style={styles.insightTagText}>НА ЗАМЕТКУ</Text></View>
                   <Text style={styles.insightTitle}>{activeInsight.title}</Text>
                   <Text style={styles.insightText}>{activeInsight.text}</Text>
                 </View>
@@ -434,7 +434,7 @@ export default function AnalyticsScreen() {
                     <Text style={styles.paceChipText}>Месяц назад</Text>
                   </View>
                   <View style={styles.paceValueBlock}>
-                    <Text style={styles.paceUnit}>день</Text>
+                    <Text style={styles.paceUnit}>в день</Text>
                     <Text
                       style={[styles.paceValue, { color: tokens.text.tertiary }]}
                       numberOfLines={1}
@@ -453,7 +453,7 @@ export default function AnalyticsScreen() {
                     <Text style={styles.paceChipText}>Сегодня</Text>
                   </View>
                   <View style={[styles.paceValueBlock, styles.paceValueBlockRight]}>
-                    <Text style={styles.paceUnit}>день</Text>
+                    <Text style={styles.paceUnit}>в день</Text>
                     <Text
                       style={[styles.paceValue, { color: nowWinsPace ? tokens.semantic.positive : tokens.accent.base }]}
                       numberOfLines={1}
@@ -474,7 +474,7 @@ export default function AnalyticsScreen() {
                   strokeWidth={21}
                   gapPx={2}
                   centerLabel={`${incomeDeltaAbs >= 0 ? '+' : '−'}${Math.round(Math.abs(incomeDeltaPct))}%`}
-                  centerSub={`${incomeDeltaAbs >= 0 ? '+' : '−'}${formatMoney(Math.abs(incomeDeltaAbs), { currency: cur, kopecks: 'hide' })}/д`}
+                  centerSub={`${incomeDeltaAbs >= 0 ? '+' : '−'}${formatMoney(Math.abs(incomeDeltaAbs), { currency: cur, kopecks: 'hide' })}/день`}
                 />
               </View>
             </View>
@@ -679,7 +679,7 @@ export default function AnalyticsScreen() {
                   </View>
                   <View style={styles.taxTileDivider} />
                   <View style={styles.taxTileCol}>
-                    <Text style={styles.taxTileLabel}>Доплатить самому</Text>
+                    <Text style={styles.taxTileLabel}>Доплатить в ФНС</Text>
                     <Text style={styles.taxTileValue}>{formatMoney(Math.max(0, summary.taxAccruedGross - summary.taxAccruedWithheld), { currency: cur, kopecks: 'hide' })}</Text>
                     <Text style={styles.taxTileForecast}>к концу года ~ {formatMoney(summary.taxYearSelfGross, { currency: cur, kopecks: 'hide' })}</Text>
                   </View>
@@ -763,9 +763,7 @@ export default function AnalyticsScreen() {
                               {r.fixed ? (
                                 <InfoTap
                                   title="Срочный актив"
-                                  message="Для срочных и уже закрытых активов итоговая сумма налога известна заранее. Поэтому она не меняется при ежедневном пересчёте.
-
-Расчёт обновится только в том случае, если изменятся условия актива, например при досрочном закрытии."
+                                  message="Налог по срочному или закрытому активу известен заранее, поэтому не меняется каждый день. Он пересчитается, если изменить условия, например закрыть актив досрочно."
                                 >
                                   <MaterialIcons name="lock-outline" size={11} color={tokens.text.tertiary} style={styles.taxFixedLock} />
                                 </InfoTap>
@@ -775,7 +773,7 @@ export default function AnalyticsScreen() {
                             {/* Вторая строка только у бессрочных: у срочного
                                 значима одна цифра — итоговая. */}
                             {secondary !== undefined ? (
-                              <Text style={styles.taxByInstrumentSubValue}>год ~ {formatMoney(secondary, { currency: cur, kopecks: 'hide' })}</Text>
+                              <Text style={styles.taxByInstrumentSubValue}>за год ~ {formatMoney(secondary, { currency: cur, kopecks: 'hide' })}</Text>
                             ) : null}
                           </View>
                         </Pressable>

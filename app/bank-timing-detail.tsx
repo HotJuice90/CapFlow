@@ -49,7 +49,7 @@ export default function BankTimingDetail() {
         )}
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={st.title} numberOfLines={2}>{timing.name}</Text>
-          <Text style={st.subtitle}>{own ? 'Твоя площадка · накопительный счёт' : 'Накопительный счёт'}</Text>
+          <Text style={st.subtitle}>{own ? 'Ваша площадка · накопительный счёт' : 'Накопительный счёт'}</Text>
         </View>
       </View>
 
@@ -63,7 +63,7 @@ export default function BankTimingDetail() {
         <Text style={st.text}>
           {timing.payout
             ? 'В этот же день деньги можно выводить.'
-            : 'В памятке по этой площадке дата выплаты не указана — уточни в банке.'}
+            : 'Уточните дату выплаты в банке.'}
         </Text>
       </Block>
 

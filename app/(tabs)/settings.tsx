@@ -52,9 +52,9 @@ export default function SettingsScreen() {
   const doExport = async () => {
     try {
       const ok = await exportData(data);
-      if (!ok) appAlert('Экспорт', 'Шеринг файлов недоступен на этом устройстве.');
+      if (!ok) appAlert('Не удалось экспортировать', 'На этом устройстве нельзя поделиться файлом.');
     } catch {
-      appAlert('Ошибка', 'Не удалось экспортировать данные.');
+      appAlert('Не удалось экспортировать', 'Проверьте свободное место на устройстве и повторите попытку.');
     }
   };
 
@@ -86,7 +86,7 @@ export default function SettingsScreen() {
               setRescue(null);
               appAlert('Готово', 'Данные восстановлены.');
             } catch {
-              appAlert('Копия не читается', 'Она останется в приложении. Выгрузи её файлом и пришли разработчику.', [
+              appAlert('Копия не читается', 'Она останется в приложении. Выгрузите её файлом и пришлите разработчику.', [
                 { text: 'Закрыть', style: 'cancel' },
                 { text: 'Выгрузить', onPress: () => void exportRescue(rescue.raw).catch(() => {}) },
               ]);
@@ -104,7 +104,7 @@ export default function SettingsScreen() {
       await reload();
       appAlert('Готово', 'Данные импортированы.');
     } catch {
-      appAlert('Ошибка', 'Не удалось импортировать.');
+      appAlert('Не удалось импортировать', 'Повторите попытку или выберите другой файл.');
     }
   };
 
@@ -124,7 +124,7 @@ export default function SettingsScreen() {
         ],
       );
     } catch (e) {
-      appAlert('Ошибка', e instanceof Error ? e.message : 'Не удалось прочитать файл.');
+      appAlert('Не удалось прочитать файл', e instanceof Error ? e.message : 'Выберите другой файл и повторите попытку.');
     }
   };
 
@@ -139,7 +139,7 @@ export default function SettingsScreen() {
         <Group title="Данные">
           <SettingsRow icon="account-balance" color={tokens.category.dfa} label="Площадки" onPress={() => router.push('/catalog/organizations')} />
           <Divider />
-          <SettingsRow icon="layers" color="#21A038" label="Фин. инструменты" onPress={() => router.push('/catalog/instruments')} />
+          <SettingsRow icon="layers" color="#21A038" label="Инструменты" onPress={() => router.push('/catalog/instruments')} />
           <Divider />
           <SettingsRow icon="event-available" color={tokens.category.savings} label="Когда открывать счёт" onPress={() => router.push('/catalog/bank-timing' as never)} />
           <Divider />
@@ -192,7 +192,7 @@ export default function SettingsScreen() {
           <SettingsRow
             icon="dark-mode"
             color="#2C3654"
-            label="Тёмный навбар"
+            label="Тёмное нижнее меню"
             toggle={{
               value: data.settings.navBar === 'dark',
               onChange: (v) => updateSettings({ navBar: v ? 'dark' : 'light' }),
@@ -202,7 +202,7 @@ export default function SettingsScreen() {
           <SettingsRow
             icon="label-outline"
             color={tokens.accent.base}
-            label="Подписи в навбаре"
+            label="Подписи в нижнем меню"
             toggle={{
               value: data.settings.navLabels ?? false,
               onChange: (v) => updateSettings({ navLabels: v }),

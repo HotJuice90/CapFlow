@@ -75,7 +75,7 @@ export default function HistoryScreen() {
             <View style={styles.emptyBody}>
               <MaterialIcons name="history" size={40} color={tokens.accent.base} />
               <Text style={styles.emptyTitle}>Истории пока нет</Text>
-              <Text style={styles.emptyHint}>{'Добавь актив,\nи здесь появится доход по годам'}</Text>
+              <Text style={styles.emptyHint}>{'Добавьте актив,\nи здесь появится доход по годам'}</Text>
               <Pressable style={styles.emptyBtn} onPress={() => { tapBuzz(); router.push('/asset/form'); }}>
                 <Text style={styles.emptyBtnText}>Добавить актив</Text>
               </Pressable>

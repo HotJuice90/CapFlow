@@ -440,7 +440,7 @@ export default function HomeScreen() {
   const taxToPay = ty.fact.toPay;
   const taxOwes = !ty.agent || taxToPay >= 1;
   const taxOverLabel = !ty.agent
-    ? `Доплатить к 1 декабря ${taxYear + 1}`
+    ? `Доплатить до 1 декабря ${taxYear + 1}`
     : taxOwes ? `~ Доплатить до 1 декабря ${taxYear + 1}` : `Налог за ${taxYear} год`;
   const taxOverNote = !ty.agent
     ? null
@@ -638,7 +638,7 @@ export default function HomeScreen() {
                         {formatMoney(focusEvent.amount, { currency: focusEvent.currency, kopecks: 'hide' })}
                       </Text>
                       <Text style={styles.heroEventAmountLabel}>
-                        {focusEvent.kind === 'payout' ? '~ выплата' : focusEvent.kind === 'overdue' ? 'без ставки' : 'освободится'}
+                        {focusEvent.kind === 'payout' ? '~ выплата' : focusEvent.kind === 'overdue' ? 'без процентов' : 'освободится'}
                       </Text>
                     </View>
                   ) : null}
@@ -671,7 +671,7 @@ export default function HomeScreen() {
                   <View style={styles.heroEventFoot}>
                     <Text style={styles.heroEventFootText}>
                       {idle.count > 1 ? `${idle.count} ${pluralAssets(idle.count)}: ` : ''}
-                      {formatMoney(idle.total, { currency: cur, kopecks: 'hide' })} без ставки
+                      {formatMoney(idle.total, { currency: cur, kopecks: 'hide' })} без процентов
                       {' · '}теряете ~{formatMoney(idle.lostPerDay, { currency: cur, kopecks: 'hide' })}{t.common.perDay}
                     </Text>
                   </View>
@@ -908,8 +908,8 @@ export default function HomeScreen() {
                       <MaterialIcons name="flag" size={20} color={tokens.accent.base} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.goalEmptyTitle}>Заведи цель</Text>
-                      <Text style={styles.goalEmptyHint}>Доход портфеля начнёт копиться в её счёт</Text>
+                      <Text style={styles.goalEmptyTitle}>Создайте цель</Text>
+                      <Text style={styles.goalEmptyHint}>Доход портфеля начнёт копиться на неё</Text>
                     </View>
                     <MaterialIcons name="chevron-right" size={22} color={tokens.text.tertiary} />
                   </View>

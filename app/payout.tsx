@@ -108,8 +108,8 @@ export default function PayoutSheet() {
       ))}
 
       <Text style={st.hint}>
-        Ничего не выбирать тоже можно — тогда проценты останутся на счёте. Передумать получится,
-        пока не переложил в кошелёк.
+        Если ничего не выбрать, проценты останутся на счёте. Выбор можно изменить,
+        пока деньги не переведены в свободные.
       </Text>
     </View>
   );
@@ -161,7 +161,7 @@ function PayoutBlock({
       {details.locked ? (
         <View style={st.done}>
           <MaterialCommunityIcons name="check-circle-outline" size={18} color={tokens.semantic.positive} />
-          <Text style={st.doneText}>Переложено в кошелёк</Text>
+          <Text style={st.doneText}>Переведено в свободные деньги</Text>
         </View>
       ) : (
         <View style={st.choices}>
@@ -173,7 +173,7 @@ function PayoutBlock({
           />
           <ChoiceButton
             icon="wallet-outline"
-            label="В кошелёк"
+            label="В свободные"
             active={false}
             onPress={() => onDecide(row, 'wallet')}
           />

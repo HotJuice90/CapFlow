@@ -6,7 +6,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { OrgLogo } from '@/components/BankLogo';
 import { useData } from '@/state/DataContext';
 import { PAYOUT_LABEL } from './instruments';
-import { formatDateFull } from '@/format/date';
+import { formatDateFull, plural } from '@/format/date';
 import { tokens, font } from '@/theme';
 
 // Иконка по типу инструмента — та же пара, что и в AssetRow/TypeCardsRow.
@@ -37,12 +37,12 @@ export default function InstrumentDetailSheet() {
   const rows: { label: string; value: string; wrap?: boolean }[] = [
     { label: 'Тип', value: TYPE_LABEL[instrument.typeId] ?? instrument.typeId },
     ...(instrument.createdAt ? [{ label: 'Добавлен', value: formatDateFull(instrument.createdAt) }] : []),
-    { label: 'Поведение', value: instrument.behavior === 'term' ? 'Срочный' : 'Бессрочный' },
-    ...(showCapitalization ? [{ label: 'Проценты', value: instrument.capitalization === 'capitalize' ? 'Капитализация' : 'Простой %' }] : []),
+    { label: 'Срок', value: instrument.behavior === 'term' ? 'С датой окончания' : 'Бессрочный' },
+    ...(showCapitalization ? [{ label: 'Проценты', value: instrument.capitalization === 'capitalize' ? 'С капитализацией' : 'Простые' }] : []),
     { label: 'Период выплаты', value: instrument.payoutPeriod ? PAYOUT_LABEL[instrument.payoutPeriod] : 'Не указан' },
     ...(showFlowInfo ? [
-      { label: 'Пополнение', value: instrument.allowTopUp ? 'Разрешено' : 'Нет' },
-      { label: 'Частичное снятие', value: instrument.allowPartialWithdraw ? 'Разрешено' : 'Нет' },
+      { label: 'Пополнение', value: instrument.allowTopUp ? 'Можно' : 'Нельзя' },
+      { label: 'Частичное снятие', value: instrument.allowPartialWithdraw ? 'Можно' : 'Нельзя' },
     ] : []),
   ];
   // Комментарий — единственное поле, которое переносим, а не режем в одну строку.
@@ -83,7 +83,7 @@ export default function InstrumentDetailSheet() {
       </View>
 
       <Text style={s.hint}>
-        {assetCount > 0 ? `Используется в ${assetCount} актив${assetCount === 1 ? 'е' : 'ах'}` : 'Пока не используется ни в одном активе'}
+        {assetCount > 0 ? `Используется в ${assetCount} ${plural(assetCount, ['активе', 'активах', 'активах'])}` : 'Пока не используется'}
       </Text>
 
       <Pressable style={s.editBtn} onPress={onEdit}>

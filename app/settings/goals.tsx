@@ -104,7 +104,7 @@ export default function GoalsScreen() {
           <View style={styles.empty}>
             <MaterialIcons name="flag" size={32} color={tokens.text.tertiary} />
             <Text style={styles.emptyTitle}>Пока нет целей</Text>
-            <Text style={styles.emptyHint}>Заведи цель — и доход портфеля начнёт копиться в её счёт.</Text>
+            <Text style={styles.emptyHint}>Создайте цель, и доход портфеля начнёт копиться на неё.</Text>
             <Pressable style={styles.emptyBtn} onPress={() => router.push('/settings/goal-form')}>
               <Text style={styles.emptyBtnText}>Создать цель</Text>
             </Pressable>

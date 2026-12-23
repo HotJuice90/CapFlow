@@ -32,7 +32,7 @@ export function backupFileName(now: Date = new Date()): string {
   return `capflow-backup-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.json`;
 }
 
-const NOT_BACKUP = 'Это не похоже на резервную копию CapFlow';
+const NOT_BACKUP = 'Это не резервная копия CapFlow. Выберите файл, созданный через «Экспорт данных».';
 
 type Rec = Record<string, unknown>;
 type Check = (v: unknown) => boolean;
@@ -88,13 +88,13 @@ export function parseBackup(text: string): ParsedBackup {
     // BOM в начале добавляют некоторые редакторы, JSON.parse на нём падает
     raw = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
-    throw new Error('Файл повреждён или это не копия CapFlow');
+    throw new Error('Файл повреждён или это не копия CapFlow. Выберите другой файл.');
   }
   if (!isObj(raw) || !Array.isArray(raw.assets) || !Array.isArray(raw.organizations) || !Array.isArray(raw.instruments)) {
     throw new Error(NOT_BACKUP);
   }
   if (typeof raw.schemaVersion === 'number' && raw.schemaVersion > SCHEMA_VERSION) {
-    throw new Error('Копия сделана в более новой версии приложения. Обнови CapFlow и попробуй ещё раз.');
+    throw new Error('Копия сделана в более новой версии приложения. Обновите CapFlow и повторите попытку.');
   }
   for (const { key, label, shape } of LISTS) {
     const list = raw[key];

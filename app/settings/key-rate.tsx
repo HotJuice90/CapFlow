@@ -11,7 +11,7 @@ import { boxShadow } from '@/theme/shadow';
 import { useData } from '@/state/DataContext';
 import { appAlert } from '@/lib/dialog';
 import { tokens, font, hexToRgba } from '@/theme';
-import { formatDateFull } from '@/format/date';
+import { formatDateFull, plural } from '@/format/date';
 import { tapBuzz, successBuzz, warnBuzz } from '@/lib/haptics';
 
 // Цвета трендов — 1в1 из Figma (не токены приложения: это конкретно палитра
@@ -139,7 +139,7 @@ export default function KeyRateScreen() {
       successBuzz();
     } catch {
       warnBuzz();
-      appAlert('Не удалось обновить', 'Нет связи с cbr.ru — показываю последние известные данные.');
+      appAlert('Не удалось обновить', 'Нет связи с сайтом ЦБ. Проверьте интернет и повторите попытку. Пока показаны последние сохранённые данные.');
     } finally {
       setLoading(false);
     }
@@ -207,7 +207,7 @@ export default function KeyRateScreen() {
           на фоне экрана, у каждой плашки своя полупрозрачная заливка. */}
       <View style={styles.cardHeader}>
         <Text style={styles.cardTitle}>Динамика</Text>
-        <Text style={styles.cardSubtitle}>{history.length} изменений с {oldestYear}</Text>
+        <Text style={styles.cardSubtitle}>{history.length} {plural(history.length, ['изменение', 'изменения', 'изменений'])} с {oldestYear}</Text>
       </View>
     </>
   );

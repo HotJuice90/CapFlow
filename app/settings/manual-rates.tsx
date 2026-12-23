@@ -45,7 +45,7 @@ export default function ManualRatesSheet() {
       router.back();
       return;
     }
-    appAlert('Сохранить курсы?', 'Указанные значения перекроют курс ЦБ для этих валют, пока не сбросишь их заново.', [
+    appAlert('Сохранить курсы?', 'Для этих валют они заменят курс ЦБ, пока вы их не сбросите.', [
       { text: 'Отмена', style: 'cancel' },
       {
         text: 'Сохранить',
@@ -67,7 +67,7 @@ export default function ManualRatesSheet() {
       <StatusBar barStyle="dark-content" />
       <View style={s.grabber} />
       <Text style={s.title}>Свои курсы</Text>
-      <Text style={s.hint}>Собственный курс будет применён ко всем расчётам</Text>
+      <Text style={s.hint}>Применяются во всех расчётах</Text>
       <ScrollView style={s.list} nestedScrollEnabled showsVerticalScrollIndicator={false}>
         {currencies.map((code, i) => (
           <RateRow

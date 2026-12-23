@@ -13,6 +13,7 @@ import { useData } from '@/state/DataContext';
 import { appAlert } from '@/lib/dialog';
 import { tapBuzz, warnBuzz } from '@/lib/haptics';
 import type { FinancialInstrument, InstrumentTypeId, Organization } from '@/domain/types';
+import { plural } from '@/format';
 import { tokens, font, hexToRgba } from '@/theme';
 import { boxShadow } from '@/theme/shadow';
 
@@ -20,8 +21,8 @@ type TabFilter = 'all' | InstrumentTypeId;
 
 const TABS: { id: TabFilter; label: string }[] = [
   { id: 'all', label: 'Все' },
-  { id: 'deposit', label: 'Вклад' },
-  { id: 'savings', label: 'НС' },
+  { id: 'deposit', label: 'Вклады' },
+  { id: 'savings', label: 'Счета' },
   { id: 'bond', label: 'Облигации' },
   { id: 'dfa', label: 'ЦФА' },
 ];
@@ -42,15 +43,15 @@ export { PAYOUT_LABEL };
 function instrumentSubtitle(it: FinancialInstrument): string | undefined {
   if (it.comment?.trim()) return it.comment.trim();
   const showCapitalization = it.typeId === 'deposit' || it.typeId === 'savings';
-  const cap = showCapitalization ? (it.capitalization === 'capitalize' ? 'Капитализация' : 'Простой %') : null;
+  const cap = showCapitalization ? (it.capitalization === 'capitalize' ? 'Капитализация' : 'Простые проценты') : null;
   const payout = it.payoutPeriod ? PAYOUT_LABEL[it.payoutPeriod] : null;
   if (cap && payout) return `${cap} · ${payout}`;
   return cap ?? payout ?? undefined;
 }
 
 const EMPTY_HINT: Record<InstrumentTypeId, string> = {
-  deposit: 'Добавьте шаблон вклада — банк, ставка по умолчанию, период выплаты.',
-  savings: 'Добавьте накопительный счёт — обычно с ежедневной капитализацией. Сюда же годятся фонды денежного рынка (LQDT и аналоги).',
+  deposit: 'Добавьте вклад: банк, проценты и период выплаты.',
+  savings: 'Добавьте накопительный счёт: банк, проценты и период выплаты.',
   bond: 'Добавьте облигацию с фиксированным купоном — ОФЗ или корпоративную.',
   dfa: 'Добавьте цифровой финансовый актив.',
 };
@@ -83,7 +84,7 @@ export default function InstrumentsScreen() {
   const handleDelete = (it: FinancialInstrument) => {
     const count = data.assets.filter((a) => a.instrumentId === it.id).length;
     if (count > 0) {
-      appAlert('Нельзя удалить', `На «${it.name}» открыто ${count} актив(ов). Сначала закройте или перенесите их.`);
+      appAlert('Нельзя удалить', `У «${it.name}» ${count} ${plural(count, ['актив', 'актива', 'активов'])} вместе с закрытыми. Сначала удалите или перенесите ${count === 1 ? 'его' : 'их'}.`);
       return;
     }
     appAlert('Удалить инструмент?', 'Действие необратимо.', [
@@ -156,7 +157,7 @@ export default function InstrumentsScreen() {
             <MaterialIcons name="layers" size={32} color={tokens.text.tertiary} />
             <Text style={styles.emptyTitle}>{activeTab === 'all' ? 'Нет инструментов' : 'Нет инструментов этого типа'}</Text>
             <Text style={styles.emptyHint}>
-              {activeTab === 'all' ? 'Добавьте первый шаблон кнопкой «+» сверху.' : EMPTY_HINT[activeTab]}
+              {activeTab === 'all' ? 'Добавьте первый инструмент кнопкой «+» сверху.' : EMPTY_HINT[activeTab]}
             </Text>
           </View>
         ) : (
@@ -174,7 +175,7 @@ export default function InstrumentsScreen() {
                   />
                   <Text style={styles.groupName}>{g.org.name}</Text>
                 </View>
-                <Text style={styles.groupCount}>{g.items.length} инстр.</Text>
+                <Text style={styles.groupCount}>{g.items.length} {plural(g.items.length, ['инструмент', 'инструмента', 'инструментов'])}</Text>
               </View>
               <View style={styles.list}>
                 {g.items.map((it) => (

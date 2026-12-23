@@ -230,15 +230,15 @@ export default function BalanceAdjustSheet() {
 
         <View style={s.correctionRow}>
           <View style={{ flex: 1, paddingRight: 12 }}>
-            <Text style={s.correctionLabel}>Это исправление, не движение денег</Text>
-            <Text style={s.correctionHint}>Модель разошлась с банком — укажи реальный баланс, доход за прошлый период пересчитается по факту</Text>
+            <Text style={s.correctionLabel}>Исправить баланс</Text>
+            <Text style={s.correctionHint}>Если сумма расходится с банком, введите реальный баланс. Доход пересчитается по факту.</Text>
           </View>
           <Toggle value={isCorrection} onChange={(v) => { tapBuzz(); setIsCorrection(v); }} />
         </View>
 
         {isCorrection ? (
           <NumberField
-            label="Реальный баланс по банку"
+            label="Баланс в банке"
             value={correctedAmount}
             onChange={setCorrectedAmount}
             suffix={cur}
@@ -282,20 +282,20 @@ export default function BalanceAdjustSheet() {
             {direction === 'withdraw' ? (
               <>
                 <Segmented
-                  label="Что снимаешь"
+                  label="Что снять"
                   value={withdrawKind}
                   options={[
-                    { label: 'Из тела', value: 'body' },
+                    { label: 'Основная сумма', value: 'body' },
                     { label: 'Проценты', value: 'interest' },
                   ]}
                   onChange={(v) => { tapBuzz(); setKindPicked(v); }}
                 />
                 <Text style={s.freeHint}>
                   {exceedsBody
-                    ? 'Больше тела — сначала уйдут проценты на счёте, остаток из тела'
+                    ? 'Это больше основной суммы: сначала спишутся проценты, остаток — из неё'
                     : withdrawKind === 'interest'
-                      ? 'Тело не изменится — уходят проценты, которые уже на счёте'
-                      : 'Тело уменьшится на эту сумму'}
+                      ? 'Основная сумма не изменится, спишутся проценты на счёте'
+                      : 'Основная сумма уменьшится на сумму снятия'}
                 </Text>
               </>
             ) : null}
@@ -320,11 +320,11 @@ export default function BalanceAdjustSheet() {
                 <Text style={s.freeSub}>
                   {direction === 'topup'
                     ? fundFromFree
-                      ? 'Деньги придут из кошелька — общий капитал не изменится'
-                      : 'Деньги придут со стороны — общий капитал вырастет'
+                      ? 'Деньги спишутся из свободных, общий капитал не изменится'
+                      : 'Деньги придут со стороны, общий капитал вырастет'
                     : fundFromFree
-                      ? 'Снятые деньги лягут в кошелёк — общий капитал не изменится'
-                      : 'Снятые деньги уйдут из учёта — так и надо, если переложил в другой актив (он уже считается) или потратил'}
+                      ? 'Деньги попадут в свободные, общий капитал не изменится'
+                      : 'Деньги уйдут из учёта. Подходит, если вы их потратили или переложили в другой актив, который уже добавлен'}
                 </Text>
               </View>
               <Toggle value={fundFromFree} onChange={(v) => { tapBuzz(); setFundFromFree(v); }} />
@@ -485,7 +485,7 @@ function HistoryRow({
       <View style={{ flex: 1 }}>
         <Text style={s.histDate}>{formatDateShort(point.date)}</Text>
         <Text style={s.histSub} numberOfLines={1}>
-          {isFirst ? 'Открытие' : point.isCorrection ? (point.comment || 'Исправление под факт банка') : point.comment || (isUp ? 'Пополнение' : point.kind === 'interest' ? 'Вывод процентов' : 'Снятие')}
+          {isFirst ? 'Открытие' : point.isCorrection ? (point.comment || 'Исправление по данным банка') : point.comment || (isUp ? 'Пополнение' : point.kind === 'interest' ? 'Вывод процентов' : 'Снятие')}
         </Text>
         {/* Налог — своей строкой: в одной с типом операции он не влезал рядом
             с крупной суммой справа и обрезался многоточием. */}

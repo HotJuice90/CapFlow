@@ -94,7 +94,7 @@ export default function ArchiveScreen() {
   };
 
   const onDeleteForever = (id: string, name: string) => {
-    appAlert(`Удалить «${name}» навсегда?`, 'Действие необратимо, вернуть будет нельзя.', [
+    appAlert(`Удалить «${name}» навсегда?`, 'Вернуть актив будет нельзя.', [
       { text: 'Отмена', style: 'cancel' },
       { text: 'Удалить', style: 'destructive', onPress: async () => { await deleteAsset(id); successBuzz(); } },
     ]);
@@ -123,7 +123,7 @@ export default function ArchiveScreen() {
           <View style={styles.empty}>
             <MaterialCommunityIcons name="archive-outline" size={32} color={tokens.text.tertiary} />
             <Text style={styles.emptyTitle}>Архив пуст</Text>
-            <Text style={styles.emptyHint}>Закрытые и архивные активы будут здесь, с возможностью восстановления.</Text>
+            <Text style={styles.emptyHint}>Здесь появятся закрытые активы. Их можно будет восстановить.</Text>
           </View>
         ) : (
           <>

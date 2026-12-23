@@ -312,7 +312,7 @@ export default function AssetFormScreen() {
   const pickPlatformImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      appAlert('Нет доступа', 'Разреши доступ к галерее в настройках телефона, чтобы загрузить фото.');
+      appAlert('Нет доступа', 'Разрешите доступ к галерее в настройках телефона, чтобы загрузить логотип.');
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -473,7 +473,7 @@ export default function AssetFormScreen() {
     const was = formatMoney(initial.amount ?? asset.amount, { currency, kopecks: 'hide' });
     const now = formatMoney(asset.amount, { currency, kopecks: 'hide' });
     appAlert(
-      'Сумма изменилась',
+      'Почему изменилась сумма?',
       `Было ${was} → ввели ${now}.\n\n` +
         `«Так было всегда» — исправление: актив с самого открытия был на ${now}.\n\n` +
         `«Деньги двигались» — до выбранной даты остаётся ${was}, а с неё баланс становится ${now}.`,
@@ -592,7 +592,7 @@ export default function AssetFormScreen() {
     if (isExactDuplicate) {
       appAlert(
         'Такой актив уже есть',
-        'Актив с точно таким же инструментом, суммой и ставкой уже существует. Измените что-нибудь перед сохранением.',
+        'Инструмент, сумма и ставка совпадают с другим активом. Измените что-нибудь одно.',
         [{ text: 'Понятно' }],
       );
       return;
@@ -809,7 +809,7 @@ export default function AssetFormScreen() {
                         </Pressable>
                       ))}
                       {filteredBanks.length === 0 ? (
-                        <Text style={styles.bankEmpty}>Не нашли — переключитесь на «Свою»</Text>
+                        <Text style={styles.bankEmpty}>Нет в каталоге? Выберите вкладку «Своя»</Text>
                       ) : null}
                     </View>
                   </>
@@ -826,12 +826,12 @@ export default function AssetFormScreen() {
                       <View style={styles.logoActions}>
                         <Pressable style={styles.uploadBtn} onPress={pickPlatformImage}>
                           <MaterialIcons name="add-a-photo" size={16} color={tokens.accent.base} />
-                          <Text style={styles.uploadText}>{customImageUri ? 'Заменить лого' : 'Загрузить лого'}</Text>
+                          <Text style={styles.uploadText}>{customImageUri ? 'Заменить логотип' : 'Загрузить логотип'}</Text>
                         </Pressable>
                         {customImageUri ? (
                           <Pressable onPress={() => setCustomImageUri(undefined)} hitSlop={8} style={styles.removePhotoBtn}>
                             <MaterialIcons name="close" size={16} color={tokens.text.tertiary} />
-                            <Text style={styles.removePhotoText}>Убрать лого</Text>
+                            <Text style={styles.removePhotoText}>Убрать логотип</Text>
                           </Pressable>
                         ) : null}
                       </View>
@@ -1034,8 +1034,8 @@ export default function AssetFormScreen() {
                     label="Проценты"
                     value={capitalization}
                     options={[
-                      { label: 'Простой %', value: 'none' },
-                      { label: 'Капитализация', value: 'capitalize' },
+                      { label: 'Простые', value: 'none' },
+                      { label: 'С капитализацией', value: 'capitalize' },
                     ]}
                     onChange={(v) => setCapitalization(v as CapitalizationMode)}
                   />
@@ -1050,7 +1050,7 @@ export default function AssetFormScreen() {
                   options={isTerm ? PAYOUT_OPTIONS : PAYOUT_OPTIONS.filter((o) => o.value !== 'end')}
                   placeholder="Не указан"
                   onChange={(v) => setPayoutPeriod(v as PayoutPeriod)}
-                  hint={needsPayout ? 'Нужен для капитализации — без него не посчитать начисление' : undefined}
+                  hint={needsPayout ? 'Без него не посчитать капитализацию' : undefined}
                 />
                 {alwaysPlatform ? null : (
                   <ToggleRow

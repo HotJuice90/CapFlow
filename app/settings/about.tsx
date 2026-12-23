@@ -22,7 +22,7 @@ export default function AboutScreen() {
         <Card style={styles.head}>
           <Text style={styles.name}>CapFlow</Text>
           <Text style={styles.ver}>Версия {version}</Text>
-          <Text style={styles.desc}>Персональный центр управления капиталом. Вклады, накопительные счета, ЦФА, аналитика и календарь.</Text>
+          <Text style={styles.desc}>Учёт вкладов, накопительных счетов, облигаций и ЦФА: доход, налоги и календарь выплат.</Text>
         </Card>
 
         <UpdateSection />
