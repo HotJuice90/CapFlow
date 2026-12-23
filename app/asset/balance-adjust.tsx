@@ -9,7 +9,7 @@ import { Toggle } from '@/components/Toggle';
 import { useData } from '@/state/DataContext';
 import { assetTimeline, findAssetView } from '@/state/selectors';
 import { appAlert } from '@/lib/dialog';
-import { isAgentYear, isPlatformTaxed } from '@/calc';
+import { calculate, isAgentYear, isPlatformTaxed } from '@/calc';
 import { flatTaxRate } from '@/state/taxYear';
 import { guessWithdrawalKind } from '@/calc/engine';
 import type { BalanceAdjustment, CurrencyCode } from '@/domain/types';
@@ -95,13 +95,16 @@ export default function BalanceAdjustSheet() {
 
   const { asset, derived } = view;
   const cur = asset.currency;
+  // Операцию задним числом считаем от остатка на ЕЁ дату, а не от сегодняшнего:
+  // в сегодняшнем уже сидят более поздние операции и проценты.
+  const onDate = date && date < todayIso() ? calculate(asset, view.instrument, data.params, date) : derived;
   // Для математики (пополнение/снятие меняет ТЕЛО) — чистое тело, как и было.
-  const currentBalance = derived.balanceNow;
+  const currentBalance = onDate.balanceNow;
   // Для display/подсказки — честная сумма (тело + начисленное), как в шапке актива:
   // иначе тут висит заниженное число, не совпадающее с тем, что реально видит юзер в банке.
   const displayBalance = derived.currentValue;
   const newBalance = isCorrection
-    ? (correctedAmount ?? displayBalance)
+    ? (correctedAmount ?? onDate.currentValue)
     : direction === 'topup'
       ? currentBalance + (delta ?? 0)
       : currentBalance - (delta ?? 0);
@@ -117,8 +120,8 @@ export default function BalanceAdjustSheet() {
   const showTaxField = !isAgentYear(opYear) || platform;
   const tax = showTaxField ? taxWithheld : undefined;
   const profitShare =
-    platform && direction === 'withdraw' && delta && displayBalance > 0
-      ? (delta / displayBalance) * derived.accrued
+    platform && direction === 'withdraw' && delta && onDate.currentValue > 0
+      ? (delta / onDate.currentValue) * onDate.accrued
       : undefined;
   const suggestedTax = profitShare !== undefined
     ? (Math.max(0, profitShare) * flatTaxRate(data, asset, view.instrument, opYear)) / 100
@@ -137,11 +140,11 @@ export default function BalanceAdjustSheet() {
   const exceedsBody = direction === 'withdraw' && (delta ?? 0) > currentBalance + 0.005;
   const withdrawKind = exceedsBody
     ? 'interest'
-    : kindPicked ?? guessWithdrawalKind(delta ?? 0, Math.max(0, displayBalance - derived.invested));
+    : kindPicked ?? guessWithdrawalKind(delta ?? 0, Math.max(0, onDate.currentValue - onDate.invested));
 
-  // Больше, чем есть на счёте сегодня, снять нельзя — иначе в учёт попадает
-  // ерунда вроде «снял 30 млрд», и это видно только по странному кошельку.
-  const maxWithdraw = Math.round(displayBalance * 100) / 100;
+  // Больше, чем есть на счёте (сегодня и на дату операции), снять нельзя — иначе в
+  // учёт попадает ерунда вроде «снял 30 млрд», и это видно только по странному кошельку.
+  const maxWithdraw = Math.round(Math.min(displayBalance, onDate.currentValue) * 100) / 100;
   const overBalance = !isCorrection && direction === 'withdraw' && (delta ?? 0) > maxWithdraw + 0.005;
   const canSave = (isCorrection
     ? correctedAmount !== undefined && correctedAmount >= 0 && !!date
@@ -240,7 +243,7 @@ export default function BalanceAdjustSheet() {
             onChange={setCorrectedAmount}
             suffix={cur}
             grouped
-            placeholder={String(Math.round(displayBalance))}
+            placeholder={String(Math.round(onDate.currentValue))}
           />
         ) : (
           <>

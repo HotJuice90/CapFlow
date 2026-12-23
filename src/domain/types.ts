@@ -253,6 +253,7 @@ export interface DerivedValues {
   incomePerDay: number;
   incomePerMonth: number;
   incomeTotalTerm?: number; // для срочных
+  maturityValue?: number; // стоимость на дату окончания, до налога (срочные)
   accrued: number; // начислено на «сейчас»
   tax: number; // расчётная оценка налога (на весь срок/накопленное)
   net: number; // чистыми (на весь срок/накопленное)

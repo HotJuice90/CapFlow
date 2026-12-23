@@ -14,6 +14,7 @@ import { useData } from '@/state/DataContext';
 import {
   buildAssetViews,
   dayContributions,
+  findAssetView,
   monthlyIncomeForecast,
   monthlyTaxForecast,
   type DayContribution,
@@ -310,7 +311,7 @@ export default function CalendarScreen() {
                     <InstrumentRow
                       key={c.assetId}
                       c={c}
-                      view={viewsById.get(c.assetId)}
+                      view={viewsById.get(c.assetId) ?? findAssetView(data, c.assetId) ?? undefined}
                       isLast={i === dayItems.length - 1}
                       isFuture={selectedIsFuture}
                       onPress={() => router.push(`/asset/${c.assetId}`)}

@@ -12,7 +12,7 @@ import { calcAssetTax, DEPOSIT_TAX_EXEMPT_YEARS } from './tax';
 import { addDays, clamp, dayIndex, daysInMonth, daysInYear, diffDays, parseLocal } from './dayCount';
 
 /** Версия движка — пишется в Snapshot, чтобы история не «плыла» при смене формул. */
-export const ENGINE_VERSION = '1.2.0';
+export const ENGINE_VERSION = '1.3.0';
 
 /**
  * Годовой сегмент: кусок жизни срочного актива внутри одного календарного года.
@@ -344,10 +344,12 @@ function walkAccrualAt(
     const periodDays = 365 / periodsPerYear(payout);
     for (let k = 1; ; k++) {
       const d = openIdx + Math.round(k * periodDays);
-      if (d > lastIdx) break; // граница за пределами последней выборки — дальше не нужны
+      if (d > lastIdx || d >= stopIdx) break; // за последней выборкой или сроком — не нужны
       boundarySet.add(d);
       if (k > 100_000) break; // защита от зацикливания на аномальных данных
     }
+    // В день окончания банк причисляет хвост последнего, неполного периода.
+    if (stopIdx > openIdx && stopIdx <= lastIdx) boundarySet.add(stopIdx);
   }
 
   const realisationAt = new Map(realisations.map((r) => [r.idx, r]));
@@ -528,6 +530,8 @@ function walkAccrualAt(
       continue;
     }
 
+    // Срок вышел — деньги лежат, проценты больше не идут.
+    if (date >= stopIdx) continue;
     const growth = annualYield(principal, rateAtIdx(rts, date), tier) * (segmentDays / 365);
     pending += growth;
     accrued += growth;
@@ -557,13 +561,12 @@ function walkAccrual(
 }
 
 /**
- * Срок вышел — деньги лежат. Обычно начисление просто берут на дату окончания, но
- * исправление остатка могли внести и ПОСЛЕ неё: тогда тело и доход обязаны быть из
- * одного прохода, иначе проценты снова посчитаются дважды.
+ * Срок вышел — деньги лежат, при любом режиме. Тело и доход берём из ОДНОГО
+ * прохода, который сам останавливается на дате окончания. Раньше на неё обрезали
+ * только доход, и вклад с капитализацией рос телом, пока его не закроют.
  */
-function accrualStop(asset: Asset, mode: CapitalizationMode): number | undefined {
-  if (mode === 'capitalize' || !asset.endDate) return undefined;
-  return asset.balanceAdjustments?.some((a) => a.isCorrection) ? dayIndex(asset.endDate) : undefined;
+function accrualStop(asset: Asset): number | undefined {
+  return asset.endDate ? dayIndex(asset.endDate) : undefined;
 }
 
 /** Точка истории актива: то же, что даёт calculate, но только «деньги». */
@@ -576,7 +579,7 @@ export interface AccrualPoint {
 }
 
 /**
- * Значения актива СРАЗУ на список дат (по возрастанию) — за один-два прохода
+ * Значения актива СРАЗУ на список дат (по возрастанию) — за один проход
  * вместо вызова calculate на каждую дату.
  *
  * Считает ровно то же, что calculate: у срочного актива начисление
@@ -601,19 +604,11 @@ export function accrualSeries(
   const rateIdx = rates.map((p) => ({ idx: dayIndex(p.date), rate: p.rate }));
   const tier = tierOf(asset);
   const realisations = buildRealisations(asset, instrument, mode, isoAny(dates[dates.length - 1]));
-  const stopIdx = accrualStop(asset, mode);
-  const balancePts = walkAccrualAt(timeline, rates, mode, payout, idx, tier, realisations, stopIdx);
-
-  const endIdx = asset.endDate ? dayIndex(asset.endDate) : undefined;
-  const needsClamp = stopIdx === undefined && endIdx !== undefined && idx[idx.length - 1] > endIdx;
-  const accrualPts = needsClamp
-    ? walkAccrualAt(timeline, rates, mode, payout, idx.map((i) => Math.min(i, endIdx)), tier, realisations)
-    : balancePts;
+  const pts = walkAccrualAt(timeline, rates, mode, payout, idx, tier, realisations, accrualStop(asset));
 
   const openIdx = dayIndex(asset.openDate);
   return idx.map((sampleIdx, k) => {
-    const balanceNow = balancePts[k].balanceNow;
-    const accrued = accrualPts[k].accrued;
+    const { balanceNow, accrued, realised } = pts[k];
     const rate = rateAtIdx(rateIdx, sampleIdx);
     const started = sampleIdx >= openIdx;
     return {
@@ -621,7 +616,7 @@ export function accrualSeries(
       accrued,
       // Реализованное больше не висит сверху: оно либо уже в теле, либо ушло
       // в кошелёк. Без вычета эти деньги считались бы дважды.
-      currentValue: mode === 'capitalize' ? balanceNow : balanceNow + accrued - accrualPts[k].realised,
+      currentValue: mode === 'capitalize' ? balanceNow : balanceNow + accrued - realised,
       incomePerDay: started ? annualYield(balanceNow, rate, tier) / daysInYear(dates[k]) : 0,
     };
   });
@@ -662,7 +657,7 @@ function stateWith(
   const idx = dayIndex(iso);
   const realisations = buildRealisations(a, instrument, mode, iso);
   return walkAccrualAt(
-    balanceTimeline(a), rateTimeline(a), mode, payout, [idx], tierOf(a), realisations, accrualStop(a, mode),
+    balanceTimeline(a), rateTimeline(a), mode, payout, [idx], tierOf(a), realisations, accrualStop(a),
   )[0];
 }
 
@@ -701,6 +696,49 @@ export function classifyLegacyWithdrawals(asset: Asset, instrument: FinancialIns
     done.push({ ...a, amount: now.balanceNow - delta, kind });
   }
   return { ...asset, balanceAdjustments: done };
+}
+
+/**
+ * Правка прошлого не должна менять ДВИЖЕНИЯ денег в операциях, которые её не касались.
+ *
+ * Операция хранится новым остатком. Вставили пополнение раньше неё, удалили
+ * старое, поменяли прошлую ставку или решение по выплате — и остаток, записанный
+ * позже, «съедал» разницу: внесённые 100 000 ₽ пропадали. Поэтому у каждой
+ * нетронутой операции берём её движение из старой версии актива и откладываем его
+ * от остатка новой (тот же приём, что в classifyLegacyWithdrawals).
+ *
+ * Новые и исправленные операции идут как есть: их остаток посчитан на их же дату.
+ * Исправления под факт банка тоже: это остаток, а не движение.
+ */
+export function keepMovements(
+  before: Asset,
+  after: Asset,
+  instrumentBefore: FinancialInstrument,
+  instrumentAfter: FinancialInstrument = instrumentBefore,
+): Asset {
+  const byDate = (list: BalanceAdjustment[]) => [...list].sort((a, b) => a.date.localeCompare(b.date));
+  const next = after.balanceAdjustments ?? [];
+  if (next.length === 0) return after;
+  const old = byDate(before.balanceAdjustments ?? []);
+  const amounts = new Map<string, number>();
+  const done: BalanceAdjustment[] = [];
+  for (const a of byDate(next)) {
+    const at = old.findIndex((o) => o.id === a.id);
+    const o = at >= 0 ? old[at] : undefined;
+    const untouched = !!o && o.amount === a.amount && o.date === a.date
+      && o.kind === a.kind && !o.isCorrection && !a.isCorrection;
+    let amount = a.amount;
+    if (untouched) {
+      const was = stateWith(before, instrumentBefore, old.slice(0, at), a.date).balanceNow;
+      const now = stateWith(after, instrumentAfter, done, a.date).balanceNow;
+      // Ничего не сдвинулось — запись не трогаем, чтобы не копить погрешность.
+      if (Math.abs(now - was) > 1e-6) amount = now + (a.amount - was);
+    }
+    amounts.set(a.id, amount);
+    done.push(amount === a.amount ? a : { ...a, amount });
+  }
+  if (next.every((a) => amounts.get(a.id) === a.amount)) return after;
+  return { ...after, balanceAdjustments: next.map((a) => ({ ...a, amount: amounts.get(a.id) ?? a.amount })) };
 }
 
 /**
@@ -900,7 +938,7 @@ export function calculate(
 
   const tier = tierOf(asset);
   const realisations = buildRealisations(asset, instrument, mode, isoAny(now));
-  const stopIdx = accrualStop(asset, mode);
+  const stopIdx = accrualStop(asset);
   const { balanceNow, accrued: accruedToNow, realised, earnedInBody } =
     walkAccrual(timeline, rates, mode, payout, now, tier, realisations, stopIdx);
   const invested = balanceNow - earnedInBody;
@@ -943,8 +981,17 @@ export function calculate(
     const daysRemaining = Math.max(0, diffDays(now, asset.endDate));
     const termProgress = termDays > 0 ? elapsedDays / termDays : 0;
 
-    // Простой процент (по умолчанию): доход линеен по дням, по текущей ставке.
-    const incomeTotalTerm = annualYield(asset.amount, currentRate, tier) * (termDays / 365);
+    // Весь срок — тем же проходом, что и «сейчас», только на дату окончания:
+    // он знает про пополнения, смены ставки и капитализацию.
+    const atEnd = walkAccrual(
+      timeline, rates, mode, payout, asset.endDate, tier,
+      buildRealisations(asset, instrument, mode, asset.endDate), stopIdx,
+    );
+    const earnedSoFar = accruedToNow;
+    // После срока доход меняет только исправление остатка — оно уже в accruedToNow.
+    const incomeTotalTerm = diffDays(asset.endDate, now) >= 0 ? earnedSoFar : atEnd.accrued;
+    const maturityValue = (mode === 'capitalize' ? atEnd.balanceNow : atEnd.balanceNow + atEnd.accrued - atEnd.realised)
+      + (incomeTotalTerm - atEnd.accrued);
     // Налог — по годам ВЫПЛАТ, у каждого года свой доход и свой лимит. Если все
     // выплаты (включая финальную в день окончания) в одном году — быстрый путь
     // без лишнего прохода accrualSeries: calculate зовут и в циклах (календарь).
@@ -966,9 +1013,6 @@ export function calculate(
     // Карточке разбивка нужна, только если выплаты реально в разных годах.
     const paidYears = taxed.filter((seg) => seg.income > 0);
     const yearSegmentsOut = paidYears.length > 1 ? paidYears : undefined;
-    // «Уже заработано» — посегментно, чтобы честно учитывать пополнения/снятия И смену ставки.
-    const accrualNow = stopIdx === undefined && diffDays(asset.openDate, now) > termDays ? asset.endDate : now;
-    const { accrued: earnedSoFar } = walkAccrual(timeline, rates, mode, payout, accrualNow, tier, realisations, stopIdx);
     const remainingToEarn = Math.max(0, incomeTotalTerm - earnedSoFar);
 
     const tax = taxed.reduce((sum, seg) => sum + (seg.tax ?? 0), 0);
@@ -980,7 +1024,7 @@ export function calculate(
       ? (paidTotal > 0 ? incomePerMonth * (tax / paidTotal) : 0)
       : monthlyTax;
     const net = incomeTotalTerm - tax;
-    const finalAmount = asset.amount + net;
+    const finalAmount = maturityValue - tax;
 
     return {
       balanceNow,
@@ -991,6 +1035,7 @@ export function calculate(
       incomePerDay,
       incomePerMonth,
       incomeTotalTerm,
+      maturityValue,
       accrued: earnedSoFar,
       tax,
       net,

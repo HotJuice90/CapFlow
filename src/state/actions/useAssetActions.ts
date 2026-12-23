@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { Asset, AssetStatus, CurrencyCode, FinancialInstrument, Organization, Snapshot } from '@/domain/types';
-import { calculate, ENGINE_VERSION } from '@/calc';
+import { calculate, ENGINE_VERSION, keepMovements } from '@/calc';
 import { withPayoutsSince } from '@/domain/payoutsSince';
 import { uid } from '@/utils/id';
 import type { Persist } from './persist';
@@ -31,6 +31,13 @@ export interface AssetActions {
   }) => Promise<void>;
 }
 
+/** Актив до правки → после, с сохранением движений в нетронутых операциях (см. keepMovements). */
+function replaceAsset(before: Asset, after: Asset, was: FinancialInstrument[], now = was): Asset {
+  const from = was.find((i) => i.id === before.instrumentId);
+  const to = now.find((i) => i.id === after.instrumentId);
+  return from && to ? keepMovements(before, after, from, to) : after;
+}
+
 export function useAssetActions(persist: Persist): AssetActions {
   const addAsset = useCallback(
     async (asset: Asset) => {
@@ -41,14 +48,18 @@ export function useAssetActions(persist: Persist): AssetActions {
 
   const createAssetBundle = useCallback(
     async (bundle: { organization?: Organization; instrument?: FinancialInstrument; asset: Asset }) => {
-      await persist((prev) => ({
-        ...prev,
-        organizations: bundle.organization ? [...prev.organizations, bundle.organization] : prev.organizations,
-        instruments: bundle.instrument ? [...prev.instruments, bundle.instrument] : prev.instruments,
-        assets: prev.assets.some((a) => a.id === bundle.asset.id)
-          ? prev.assets.map((a) => (a.id === bundle.asset.id ? bundle.asset : a))
-          : [...prev.assets, withPayoutsSince(bundle.asset)],
-      }));
+      await persist((prev) => {
+        const instruments = bundle.instrument ? [...prev.instruments, bundle.instrument] : prev.instruments;
+        return {
+          ...prev,
+          organizations: bundle.organization ? [...prev.organizations, bundle.organization] : prev.organizations,
+          instruments,
+          assets: prev.assets.some((a) => a.id === bundle.asset.id)
+            ? prev.assets.map((a) => (a.id === bundle.asset.id
+              ? replaceAsset(a, bundle.asset, prev.instruments, instruments) : a))
+            : [...prev.assets, withPayoutsSince(bundle.asset)],
+        };
+      });
     },
     [persist],
   );
@@ -57,7 +68,7 @@ export function useAssetActions(persist: Persist): AssetActions {
     async (asset: Asset) => {
       await persist((prev) => ({
         ...prev,
-        assets: prev.assets.map((a) => (a.id === asset.id ? asset : a)),
+        assets: prev.assets.map((a) => (a.id === asset.id ? replaceAsset(a, asset, prev.instruments) : a)),
       }));
     },
     [persist],
@@ -117,7 +128,7 @@ export function useAssetActions(persist: Persist): AssetActions {
         const assets = prev.assets.map((a) => {
           if (a.id !== assetId) return a;
           const rest = (a.payouts ?? []).filter((p) => p.date !== date);
-          return {
+          return replaceAsset(a, {
             ...a,
             payouts: [
               ...rest,
@@ -125,7 +136,7 @@ export function useAssetActions(persist: Persist): AssetActions {
               // должен совпасть с записью в свободном капитале.
               { id: uid('po-'), date, action, ...(action === 'wallet' ? { amount } : {}) },
             ],
-          };
+          }, prev.instruments);
         });
         const freeCapitalEntries = action === 'wallet'
           ? [...prev.freeCapitalEntries, {

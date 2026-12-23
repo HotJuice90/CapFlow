@@ -477,9 +477,8 @@ export interface AssetYearIncome {
  * записи. Поэтому берём закрытые оттуда же, откуда их берёт график, —
  * buildHistoryItems.
  *
- * Прогноз для бессрочных — доля года, которая ещё не прошла, а не «баланс ×
- * ставка» как раньше: то давало полную годовую сумму даже активу, открытому в
- * июле, и год завышался.
+ * Прогноз — начисление движка с сегодня до конца года, а не «баланс × ставка»:
+ * та формула не видела процентов на проценты и порога суммы.
  */
 export function assetYearIncomes(data: AppData, now: Date = new Date()): AssetYearIncome[] {
   const { items } = buildHistoryItems(data, now);
@@ -503,17 +502,12 @@ export function assetYearIncomes(data: AppData, now: Date = new Date()): AssetYe
     if (!closedAt) {
       const endDate = asset.endDate ? parseLocal(asset.endDate) : null;
       const upper = endDate && endDate < yearEnd ? endDate : yearEnd;
-      if (instrument.behavior === 'term' && endDate) {
-        // Доход (начисление) до конца года или срока. Налоговая база — отдельно,
-        // по выплатам (taxableAnnual ниже).
-        if (upper > now) {
-          const [p0, p1] = accrualSeries(asset, instrument, [now, upper]);
-          remaining = convert(Math.max(0, p1.accrued - p0.accrued), asset.currency, data);
-        }
-      } else {
-        const derived = calculate(asset, instrument, data.params, now, 0);
-        const daysLeft = Math.max(0, diffDays(now, upper));
-        remaining = convert((derived.balanceNow * derived.currentRate / 100) * (daysLeft / 365), asset.currency, data);
+      // Доход (начисление) до конца года или срока — движком и у бессрочных: он
+      // знает про проценты на проценты и порог суммы. Налоговая база — отдельно,
+      // по выплатам (taxableAnnual ниже).
+      if (upper > now) {
+        const [p0, p1] = accrualSeries(asset, instrument, [now, upper]);
+        remaining = convert(Math.max(0, p1.accrued - p0.accrued), asset.currency, data);
       }
     }
 
@@ -1313,7 +1307,7 @@ export function assetOutcome(view: AssetView, data: AppData, asOf: string, now: 
     const term = lifeTax(view, data, derived.incomeTotalTerm, endYear, now, true);
     outcome.termIncome = derived.incomeTotalTerm;
     outcome.termTax = term.tax;
-    outcome.atMaturity = asset.amount + derived.incomeTotalTerm
+    outcome.atMaturity = (derived.maturityValue ?? asset.amount + derived.incomeTotalTerm)
       - (isPlatformTaxed(asset, instrument, endYear) ? Math.max(0, term.platform - taxPaid) : 0);
   }
   return outcome;
@@ -1638,12 +1632,15 @@ export interface ForecastDay {
  * дневная сумма реально скачет у капитализирующихся счетов, а не растёт гладко.
  * changes — дни, где есть на что посмотреть: актив погашается или капитализация
  * даёт скачок дневного дохода конкретного счёта.
+ *
+ * Закрытые активы участвуют до дня закрытия: иначе прошлые месяцы худели с каждым
+ * закрытым счётом и расходились с историей. «Освободится» у них не показываем —
+ * деньги уже забрали.
  */
 export function monthlyIncomeForecast(data: AppData, year: number, month: number): ForecastDay[] {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const orgById = new Map(data.organizations.map((o) => [o.id, o]));
-  const instrById = new Map(data.instruments.map((i) => [i.id, i]));
-  const assets = data.assets.filter((a) => a.status === 'active');
+  const { items } = buildHistoryItems(data, new Date());
 
   const prevIncome = new Map<string, number>(); // incomePerDay актива на предыдущий валидный день
   const out: ForecastDay[] = [];
@@ -1652,24 +1649,16 @@ export function monthlyIncomeForecast(data: AppData, year: number, month: number
   // calculate на каждый день месяца — тот же квадрат, что был в целях.
   const monthDays: Date[] = [];
   for (let d = 1; d <= daysInMonth; d++) monthDays.push(new Date(year, month, d));
-  const seriesByAsset = new Map<string, ReturnType<typeof accrualSeries>>();
-  for (const asset of assets) {
-    const instrument = instrById.get(asset.instrumentId);
-    if (!instrument) continue;
-    seriesByAsset.set(asset.id, accrualSeries(asset, instrument, monthDays));
-  }
+  const series = items.map(({ asset, instrument }) => accrualSeries(asset, instrument, monthDays));
 
   for (let d = 1; d <= daysInMonth; d++) {
     const day = monthDays[d - 1];
     let total = 0;
     const changes: ForecastDayChange[] = [];
 
-    for (const asset of assets) {
-      const instrument = instrById.get(asset.instrumentId);
-      if (!instrument) continue;
-      const open = parseLocal(asset.openDate);
+    for (const [k, { asset, instrument, openDate: open, closedAt }] of items.entries()) {
       const end = asset.endDate ? parseLocal(asset.endDate) : null;
-      const validToday = open <= day && (!end || day <= end);
+      const validToday = open <= day && (!end || day <= end) && (!closedAt || day < closedAt);
       if (!validToday) {
         prevIncome.delete(asset.id);
         continue;
@@ -1677,12 +1666,12 @@ export function monthlyIncomeForecast(data: AppData, year: number, month: number
 
       // finalAmount нужен ровно один раз — в день окончания срока; ради него
       // одного гонять полный calculate на каждый день месяца незачем.
-      const incomePerDay = seriesByAsset.get(asset.id)![d - 1].incomePerDay;
+      const incomePerDay = series[k][d - 1].incomePerDay;
       total += convert(incomePerDay, asset.currency, data);
 
       const org = orgById.get(instrument.organizationId);
       const color = org?.color ?? tokens.accent.base;
-      const isEndDay = end !== null && day.getTime() === end.getTime();
+      const isEndDay = !closedAt && end !== null && day.getTime() === end.getTime();
       const prev = prevIncome.get(asset.id);
       const capStepped = prev !== undefined && Math.abs(incomePerDay - prev) > 1e-9;
 
@@ -1729,8 +1718,7 @@ export function monthlyTaxForecast(data: AppData, year: number, month: number): 
     const [before, after] = taxCurve(data, year, [new Date(year, month, 1), new Date(year, month + 1, 1)]);
     return Math.max(0, after.tax + after.platform.tax - before.tax - before.platform.tax);
   }
-  const instrById = new Map(data.instruments.map((i) => [i.id, i]));
-  const assets = data.assets.filter((a) => a.status === 'active');
+  const { items } = buildHistoryItems(data, new Date());
   const monthStart = new Date(year, month, 1);
   const monthEnd = new Date(year, month + 1, 1);
   const yearStart = new Date(year, 0, 1);
@@ -1739,20 +1727,17 @@ export function monthlyTaxForecast(data: AppData, year: number, month: number): 
   let withheldIncome = 0;
   let selfIncomeFromYearStart = 0;
 
-  for (const asset of assets) {
-    const instrument = instrById.get(asset.instrumentId);
-    if (!instrument) continue;
-    const open = parseLocal(asset.openDate);
+  for (const { asset, instrument, openDate: open, closedAt } of items) {
     const end = asset.endDate ? parseLocal(asset.endDate) : null;
     // За окна до открытия/после окончания движок сам даёт нулевые дельты,
-    // но незачем гонять его на заведомо мёртвых отрезках.
-    // Выплата в день окончания — ещё доход этого месяца, поэтому строго «<».
-    if (open >= monthEnd || (end && end < monthStart)) continue;
+    // но незачем гонять его на заведомо мёртвых отрезках. Кончившееся в этом
+    // году (и закрытое) нужно: его выплаты уже заняли часть лимита.
+    if (open >= monthEnd || (end && end < yearStart) || (closedAt && closedAt < yearStart)) continue;
 
     // Налоговая база — проценты, ВЫПЛАЧЕННЫЕ в этом месяце (НК: по дате
     // выплаты), а не начисленные: вклад с выплатой в конце срока даёт налог
     // целиком в месяце окончания. Один проход на все три границы.
-    const [p0, pFrom, pTo] = paidIncomeSeries(asset, instrument, [yearStart, monthStart, monthEnd]);
+    const [p0, pFrom, pTo] = paidIncomeSeries(asset, instrument, [yearStart, monthStart, monthEnd], closedAt ?? undefined);
     const delta = convert(Math.max(0, pTo - pFrom), asset.currency, data);
     if (asset.taxWithheldByBank) {
       withheldIncome += delta;
@@ -1793,12 +1778,22 @@ export interface DayContribution {
   accrued: number;
 }
 
-/** Вклад КАЖДОГО активного на эту дату актива в доход дня — включая простые проценты без событий. */
+/** Вклад КАЖДОГО работавшего в этот день актива в доход дня — включая простые проценты без событий.
+ *  Закрытые позже тоже здесь: сумма строк обязана совпасть с днём в monthlyIncomeForecast. */
 export function dayContributions(data: AppData, dateIso: string): DayContribution[] {
   const day = parseLocal(dateIso);
   const prevDay = new Date(day);
   prevDay.setDate(prevDay.getDate() - 1);
-  const views = buildAssetViews(data, day);
+  const orgById = new Map(data.organizations.map((o) => [o.id, o]));
+  const closedLater = buildHistoryItems(data, new Date()).items
+    .filter((it) => it.closedAt && day < it.closedAt && it.openDate <= day)
+    .flatMap(({ asset, instrument }) => {
+      const organization = orgById.get(instrument.organizationId);
+      return organization
+        ? [{ asset, instrument, organization, derived: calculate(asset, instrument, data.params, day) }]
+        : [];
+    });
+  const views = [...buildAssetViews(data, day), ...closedLater];
   const out: DayContribution[] = [];
   for (const v of views) {
     const open = parseLocal(v.asset.openDate);

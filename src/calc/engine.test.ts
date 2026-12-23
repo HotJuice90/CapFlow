@@ -645,13 +645,13 @@ describe('годовые сегменты: доход года по дате В�
     expect(sum(d.yearSegments!)).toBeCloseTo(d.incomeTotalTerm!, 4);
   });
 
-  test('капитализация: сумма по годам = начислено к концу срока; incomeTotalTerm по-прежнему простой', () => {
+  test('капитализация: сумма по годам = начислено к концу срока = incomeTotalTerm, с процентами на проценты', () => {
     const cap: Asset = { ...base, capitalization: 'capitalize', payoutPeriod: 'monthly' };
     const d = calculate(cap, depositInstrument, params, now);
     const [atEnd] = accrualSeries(cap, depositInstrument, [cap.endDate!]);
     expect(sum(d.yearSegments!)).toBeCloseTo(atEnd.accrued, 4);
-    expect(sum(d.yearSegments!)).toBeGreaterThan(d.incomeTotalTerm!);
-    expect(d.incomeTotalTerm).toBeCloseTo(perDay * termDays, 6);
+    expect(d.incomeTotalTerm).toBeCloseTo(atEnd.accrued, 6);
+    expect(d.incomeTotalTerm!).toBeGreaterThan(perDay * termDays);
   });
 
   test('налог режется по годам выплат: свой доход и свой лимит у каждого года', () => {
