@@ -285,17 +285,17 @@ export default function BalanceAdjustSheet() {
                   label="Что снять"
                   value={withdrawKind}
                   options={[
-                    { label: 'Основная сумма', value: 'body' },
+                    { label: 'Из тела', value: 'body' },
                     { label: 'Проценты', value: 'interest' },
                   ]}
                   onChange={(v) => { tapBuzz(); setKindPicked(v); }}
                 />
                 <Text style={s.freeHint}>
                   {exceedsBody
-                    ? 'Это больше основной суммы: сначала спишутся проценты, остаток — из неё'
+                    ? 'Это больше тела: сначала спишутся проценты, остаток — из тела'
                     : withdrawKind === 'interest'
-                      ? 'Основная сумма не изменится, спишутся проценты на счёте'
-                      : 'Основная сумма уменьшится на сумму снятия'}
+                      ? 'Тело не изменится, спишутся проценты на счёте'
+                      : 'Тело уменьшится на сумму снятия'}
                 </Text>
               </>
             ) : null}
