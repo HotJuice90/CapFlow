@@ -54,6 +54,23 @@ export function daysInYear(value: string | Date): number {
   return isLeapYear(parseLocal(value).getFullYear()) ? 366 : 365;
 }
 
+/**
+ * Доля года в `days` днях с дня `fromIdx`: каждый день делится на длину СВОЕГО
+ * года (365 или 366). Отрезок через Новый год режется по 1 января.
+ */
+export function yearShare(fromIdx: number, days: number): number {
+  let share = 0;
+  let at = fromIdx;
+  const to = fromIdx + days;
+  while (at < to) {
+    const year = new Date(at * 86_400_000).getUTCFullYear();
+    const next = Math.min(to, Date.UTC(year + 1, 0, 1) / 86_400_000);
+    share += (next - at) / (isLeapYear(year) ? 366 : 365);
+    at = next;
+  }
+  return share;
+}
+
 /** Число дней в текущем календарном месяце даты (28..31) — как считают банки «прогноз на месяц». */
 export function daysInMonth(value: string | Date): number {
   const d = parseLocal(value);

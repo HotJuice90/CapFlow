@@ -434,9 +434,9 @@ describe('вклад с вышедшим сроком', () => {
     expect(later.accrued).toBeGreaterThan(0);
   });
 
-  test('в последний день срока доход ещё идёт', () => {
-    const d = calculate(matured, depositInstrument, params, '2026-08-26');
-    expect(d.incomePerDay).toBeGreaterThan(0);
+  test('последний оплачиваемый день — накануне окончания, за сам день окончания банк не платит', () => {
+    expect(calculate(matured, depositInstrument, params, '2026-08-25').incomePerDay).toBeGreaterThan(0);
+    expect(calculate(matured, depositInstrument, params, '2026-08-26').incomePerDay).toBe(0);
   });
 });
 

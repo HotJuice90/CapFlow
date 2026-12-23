@@ -407,13 +407,17 @@ function HistoryRow({
   const isWithdrawal = !isFirst && !point.isCorrection && !isUp;
 
   const [editing, setEditing] = useState(false);
-  const [editValue, setEditValue] = useState(String(Math.round(point.amount)));
+  // Правим СУММУ операции — ту, что видна в строке, а не остаток после неё: у
+  // «снял всё» остаток служебный, отрицательный. У исправления сумма и есть остаток.
+  const editable = point.isCorrection || delta === undefined ? point.amount : Math.abs(delta);
+  const editText = String(Math.round(editable * 100) / 100);
+  const [editValue, setEditValue] = useState(editText);
   const [editTax, setEditTax] = useState(point.taxWithheld ? String(Math.round(point.taxWithheld)) : '');
   const swipeRef = useRef<SwipeableMethods>(null);
 
   const startEdit = () => {
     swipeRef.current?.close();
-    setEditValue(String(Math.round(point.amount)));
+    setEditValue(editText);
     setEditTax(point.taxWithheld ? String(Math.round(point.taxWithheld)) : '');
     setEditing(true);
   };
@@ -421,8 +425,11 @@ function HistoryRow({
   const saveEdit = () => {
     const n = parseFloat(editValue);
     const tax = parseFloat(editTax);
-    if (Number.isFinite(n) && n >= 0 && point.id) {
-      onEdit(point.id, n, isWithdrawal && Number.isFinite(tax) && tax > 0 ? tax : undefined);
+    if (Number.isFinite(n) && (point.isCorrection ? n >= 0 : n > 0) && point.id) {
+      const amount = editValue === editText ? point.amount
+        : point.isCorrection || delta === undefined ? n
+          : point.amount - delta + (isUp ? n : -n);
+      onEdit(point.id, amount, isWithdrawal && Number.isFinite(tax) && tax > 0 ? tax : undefined);
     }
     setEditing(false);
   };

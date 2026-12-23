@@ -38,7 +38,7 @@ import {
 import { useData } from '@/state/DataContext';
 import { appAlert } from '@/lib/dialog';
 import { calculate, diffDays, isAgentYear } from '@/calc';
-import { taxImpact } from '@/state/taxYear';
+import { taxImpact, taxParamsIn } from '@/state/taxYear';
 import { openDatePicker } from '@/lib/datePicker';
 import { payoutsSinceAfterEdit } from '@/domain/payoutsSince';
 import type {
@@ -395,7 +395,7 @@ export default function AssetFormScreen() {
       taxWithheldByBank: onPlatform,
       ...(hasTier ? { rateCapAmount, rateAboveCap } : {}),
     };
-    const base = calculate(draft, previewInstrument, data.params);
+    const base = calculate(draft, previewInstrument, taxParamsIn(data, currency));
     const nowYear = new Date().getFullYear();
     const lastYear = draft.endDate ? parseInt(draft.endDate.slice(0, 4), 10) : nowYear;
     // Пустой или ошибочный срок не считаем: иначе цикл по годам ушёл бы вразнос.
@@ -500,7 +500,7 @@ export default function AssetFormScreen() {
         // Тело на дату открытия возвращаем исходное, а новую сумму пишем
         // корректировкой баланса — ровно так же, как это делает шит
         // «Изменить баланс» (BalanceAdjustment.amount = НОВЫЙ баланс).
-        const adjustment: BalanceAdjustment = { id: uid('badj-'), date: iso, amount: asset.amount };
+        const adjustment: BalanceAdjustment = { id: uid('badj-'), date: iso, amount: asset.amount, kind: 'body' };
         void commit(
           {
             ...asset,

@@ -19,7 +19,7 @@ import {
   monthlyTaxForecast,
   type DayContribution,
 } from '@/state/selectors';
-import { diffDays, periodsPerYear } from '@/calc';
+import { payoutBoundaryDates } from '@/calc';
 import type { CurrencyCode } from '@/domain/types';
 import { tokens, font, hexToRgba, rowText } from '@/theme';
 import { boxShadow } from '@/theme/shadow';
@@ -160,17 +160,10 @@ export default function CalendarScreen() {
           dailyDays.add(dayIso);
         }
       } else if (payout && payout !== 'end') {
-        // Периодическая выплата (мес./кв./полугодие/год) — точка ровно на дни
-        // пересечения границы периода, той же арифметикой, что и капитализация в движке.
-        const ppy = periodsPerYear(payout);
-        for (let d = 1; d <= daysInM; d++) {
-          const dayIso = `${view.year}-${pad2(view.month + 1)}-${pad2(d)}`;
-          if (dayIso < openDate || (endDate && dayIso > endDate)) continue;
-          const elapsedToday = diffDays(openDate, dayIso);
-          if (elapsedToday <= 0) continue;
-          const periodToday = Math.floor((elapsedToday * ppy) / 365);
-          const periodYesterday = Math.floor(((elapsedToday - 1) * ppy) / 365);
-          if (periodToday > periodYesterday) push(dayIso, v.organization.color);
+        // Периодическая выплата (мес./кв./полугодие/год) — точка ровно на дни выплат
+        // из графика движка. День окончания ставит свою точку ниже.
+        for (const dayIso of payoutBoundaryDates(v.asset, v.instrument, monthEnd)) {
+          if (dayIso >= monthStart && (!endDate || dayIso < endDate)) push(dayIso, v.organization.color);
         }
       }
 

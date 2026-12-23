@@ -1,5 +1,5 @@
 import type { Asset, AssetView, CurrencyCode, FinancialInstrument, Goal, Organization, PayoutRecord, Snapshot, TaxYearRecord } from '@/domain/types';
-import { accrualSeries, calculate, paidIncomeSeries, payoutBoundaryDates, yearSegments, AGENT_REGIME_FROM, calcAssetTax, calcTax, daysInYear, diffDays, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, isAgentYear, isPlatformTaxed, parseLocal, periodsPerYear } from '@/calc';
+import { accrualSeries, calculate, paidIncomeSeries, payoutBoundaryDates, yearSegments, AGENT_REGIME_FROM, calcAssetTax, calcTax, daysInYear, diffDays, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, isAgentYear, isPlatformTaxed, parseLocal } from '@/calc';
 import type { AppData } from '@/storage/types';
 import type { KeyRatePoint } from '@/domain/keyRateHistory';
 import { tokens } from '@/theme';
@@ -7,7 +7,7 @@ import { uid } from '@/utils/id';
 import { CURRENCY_SYMBOL } from '@/format';
 import { maxKeyRateForYear } from '@/rates/keyRate';
 import { buildHistoryItems, closedDateFallback, convert, crossRate, effectiveRate, startOfDay, type HistoryItem } from './base';
-import { dataForYear, flatTaxRate, frozenYearParams, taxContextFor, taxCurve, taxFreeLimitOf, taxYear as taxYearOf, type TaxPoint } from './taxYear';
+import { dataForYear, frozenYearParams, payoutTax, taxContextFor, taxCurve, taxFreeLimitOf, taxParamsIn, taxYear as taxYearOf, type TaxPoint } from './taxYear';
 
 export { convert, crossRate, effectiveRate } from './base';
 
@@ -749,7 +749,7 @@ export function analyticsSummary(data: AppData, now: Date = new Date()): Analyti
   const rate = data.params.taxRate / 100;
   // С 2027 года: «удержит» — банки и площадки, «самому» — доплата по ФНС.
   const agent = isAgentYear(now.getFullYear()) ? taxYearOf(data, now.getFullYear(), now).full : undefined;
-  const taxYearSelf = agent ? agent.toPay : calcTax(selfAnnual, data.params);
+  const taxYearSelf = agent ? agent.toPay : calcTax(selfAnnual, taxParamsIn(data, data.settings.defaultCurrency, now));
   const taxYearWithheld = agent
     ? agent.withheld + agent.platform.tax
     : calcAssetTax(withheldAnnual, data.params, 0, true);
@@ -1078,12 +1078,18 @@ export interface CalendarEvent {
   currency: CurrencyCode;
 }
 
+/** Сколько придёт в конце срока — то же число, что «придёт» на карточке актива. */
+function maturityAmount(view: AssetView, data: AppData, now: Date = new Date()): number {
+  return assetOutcome(view, data, isoDate(now), now).atMaturity ?? view.asset.amount;
+}
+
 /** События, влияющие на капитал. MVP: окончание срочных (вклады, ЦФА). */
 export function calendarEvents(data: AppData, now: Date = new Date()): CalendarEvent[] {
   const views = buildAssetViews(data, now);
   const out: CalendarEvent[] = [];
   for (const v of views) {
     if (v.instrument.behavior !== 'term' || !v.asset.endDate) continue;
+    const amount = maturityAmount(v, data, now);
     out.push({
       date: v.asset.endDate.slice(0, 10),
       assetId: v.asset.id,
@@ -1091,8 +1097,8 @@ export function calendarEvents(data: AppData, now: Date = new Date()): CalendarE
       title: v.asset.title,
       typeId: v.instrument.typeId,
       color: v.organization.color,
-      amount: v.derived.finalAmount ?? v.asset.amount,
-      amountBase: convert(v.derived.finalAmount ?? v.asset.amount, v.asset.currency, data),
+      amount,
+      amountBase: convert(amount, v.asset.currency, data),
       daysRemaining: v.derived.daysRemaining ?? 0,
       currency: v.asset.currency,
     });
@@ -1197,8 +1203,8 @@ export interface PayoutDetails {
   periodStart: string;
   /** Доход за период — то, что реально выплачивается. */
   amount: number;
-  /** Налог с этого дохода, плоской ставкой. Справочно: по накопительному счёту
-   *  банк его не удерживает, он уходит в общий годовой расчёт на главной. */
+  /** До 2027 года — плоской ставкой, справочно: банк его не удерживает. С 2027 —
+   *  сколько банк удержит с этой выплаты (см. payoutTax). */
   tax: number;
   /** Чистыми — сколько из выплаты в итоге останется. */
   net: number;
@@ -1224,16 +1230,16 @@ export function payoutDetails(data: AppData, assetId: string, date: string): Pay
 
   const [a0, a1] = accrualSeries(v.asset, v.instrument, [periodStart, date]);
   const amount = Math.max(0, a1.accrued - a0.accrued);
-  const rate = flatTaxRate(data, v.asset, v.instrument, parseLocal(date).getFullYear()) / 100;
-  const tax = amount * rate;
   const record = (v.asset.payouts ?? []).find((p) => p.date === date);
+  const paid = record?.amount ?? amount;
+  const tax = payoutTax(data, v.asset, v.instrument, date, paid);
   return {
     assetId,
     date,
     periodStart,
-    amount: record?.amount ?? amount,
-    tax: (record?.amount ?? amount) * rate,
-    net: (record?.amount ?? amount) - tax,
+    amount: paid,
+    tax,
+    net: paid - tax,
     currency: v.asset.currency,
     record,
     locked: record?.action === 'wallet',
@@ -1298,7 +1304,9 @@ export function assetOutcome(view: AssetView, data: AppData, asOf: string, now: 
     tax,
     taxPaid,
     withheld,
-    payout: Math.max(0, derived.currentValue - (withheld ? owedNow : 0)),
+    payout: asset.status !== 'active' && asset.closedPayout !== undefined
+      ? asset.closedPayout
+      : Math.max(0, derived.currentValue - (withheld ? owedNow : 0)),
     days: Math.max(0, diffDays(asset.openDate, asOf)),
   };
 
@@ -1664,7 +1672,7 @@ export function monthlyIncomeForecast(data: AppData, year: number, month: number
         continue;
       }
 
-      // finalAmount нужен ровно один раз — в день окончания срока; ради него
+      // Сумма к выплате нужна ровно один раз — в день окончания срока; ради него
       // одного гонять полный calculate на каждый день месяца незачем.
       const incomePerDay = series[k][d - 1].incomePerDay;
       total += convert(incomePerDay, asset.currency, data);
@@ -1676,7 +1684,9 @@ export function monthlyIncomeForecast(data: AppData, year: number, month: number
       const capStepped = prev !== undefined && Math.abs(incomePerDay - prev) > 1e-9;
 
       if (isEndDay) {
-        const amount = calculate(asset, instrument, data.params, day, 0, taxContextFor(data, asset, day)).finalAmount ?? asset.amount;
+        const amount = org
+          ? maturityAmount({ asset, instrument, organization: org, derived: calculate(asset, instrument, data.params, day) }, data)
+          : asset.amount;
         changes.push({
           assetId: asset.id, instrumentName: instrument.name, title: asset.title,
           typeId: instrument.typeId, color, currency: asset.currency, kind: 'end',
@@ -1751,9 +1761,10 @@ export function monthlyTaxForecast(data: AppData, year: number, month: number): 
   // Лимит — на весь самостоятельный доход года; берём срез «январь … этот месяц»
   // и вычитаем то, что уже было начислено к началу месяца. Разница — вклад
   // именно этого месяца сверх льготы.
-  const taxToDate = calcTax(selfIncomeFromYearStart, data.params);
+  const yearParams = { ...data.params, taxFreeLimit: taxFreeLimitOf(data, year) };
+  const taxToDate = calcTax(selfIncomeFromYearStart, yearParams);
   const priorMonths = selfIncomeFromYearStart - selfIncome;
-  const taxBefore = calcTax(Math.max(0, priorMonths), data.params);
+  const taxBefore = calcTax(Math.max(0, priorMonths), yearParams);
   return Math.max(0, taxToDate - taxBefore) + calcAssetTax(withheldIncome, data.params, 0, true);
 }
 
@@ -1805,21 +1816,10 @@ export function dayContributions(data: AppData, dateIso: string): DayContributio
       const prevDerived = calculate(v.asset, v.instrument, data.params, prevDay);
       capStepped = Math.abs(v.derived.incomePerDay - prevDerived.incomePerDay) > 1e-9;
     }
-    const finalAmount = isEndDay ? v.derived.finalAmount ?? v.asset.amount : undefined;
+    const finalAmount = isEndDay ? maturityAmount(v, data) : undefined;
 
-    // Периодическая выплата (мес./кв./полугодие/год) — та же арифметика, что и точки
-    // в календаре: считаем именно день пересечения границы периода, не каждый день.
-    const payout = v.asset.payoutPeriod ?? v.instrument.payoutPeriod;
-    let isPayoutDay = false;
-    if (!isEndDay && payout && payout !== 'daily' && payout !== 'end') {
-      const ppy = periodsPerYear(payout);
-      const elapsedToday = diffDays(v.asset.openDate, day);
-      if (elapsedToday > 0) {
-        const periodToday = Math.floor((elapsedToday * ppy) / 365);
-        const periodYesterday = Math.floor(((elapsedToday - 1) * ppy) / 365);
-        isPayoutDay = periodToday > periodYesterday;
-      }
-    }
+    // Периодическая выплата (мес./кв./полугодие/год) — по графику движка, как и точки в календаре.
+    const isPayoutDay = !isEndDay && payoutBoundaryDates(v.asset, v.instrument, dateIso).at(-1) === dateIso;
 
     out.push({
       assetId: v.asset.id,

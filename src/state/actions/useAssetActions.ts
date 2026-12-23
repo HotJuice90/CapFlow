@@ -14,8 +14,9 @@ export interface AssetActions {
   updateAsset: (asset: Asset) => Promise<void>;
   deleteAsset: (id: string) => Promise<void>;
   /** `closedDate` (ISO 'YYYY-MM-DD') — фактический день закрытия, а не момент
-   *  нажатия кнопки: именно он определяет, до какого дня актив жил на графике. */
-  setAssetStatus: (id: string, status: AssetStatus, closedDate?: string) => Promise<void>;
+   *  нажатия кнопки: именно он определяет, до какого дня актив жил на графике.
+   *  `closedPayout` — сколько вернулось при закрытии (см. Asset.closedPayout). */
+  setAssetStatus: (id: string, status: AssetStatus, closedDate?: string, closedPayout?: number) => Promise<void>;
   /**
    * Решение по выплате процентов. Запись у актива и (для «в кошелёк») приход в
    * свободный капитал пишутся ОДНИМ persist: это одно движение денег, и
@@ -82,7 +83,7 @@ export function useAssetActions(persist: Persist): AssetActions {
   );
 
   const setAssetStatus = useCallback(
-    async (id: string, status: AssetStatus, closedDate?: string) => {
+    async (id: string, status: AssetStatus, closedDate?: string, closedPayout?: number) => {
       await persist((prev) => {
         const asset = prev.assets.find((a) => a.id === id);
         let snapshots = prev.snapshots;
@@ -109,7 +110,11 @@ export function useAssetActions(persist: Persist): AssetActions {
             a.id === id
               // Возврат в active (восстановление из архива) — дату закрытия убираем,
               // иначе актив останется «мёртвым» на графике после восстановления.
-              ? { ...a, status, closedDate: status === 'active' ? undefined : closedDate ?? a.closedDate }
+              ? {
+                  ...a, status,
+                  closedDate: status === 'active' ? undefined : closedDate ?? a.closedDate,
+                  closedPayout: status === 'active' ? undefined : closedPayout ?? a.closedPayout,
+                }
               : a,
           ),
           snapshots,

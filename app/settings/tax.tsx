@@ -140,7 +140,7 @@ export default function TaxScreen() {
                 }}
               >
                 <MaterialIcons name="auto-fix-high" size={18} color={tokens.accent.base} />
-                <Text style={styles.legalBtnText}>Вернуть по закону — {money(legalLimit)}</Text>
+                <Text style={styles.legalBtnText}>Вернуть по закону — {formatMoney(legalLimit, { currency: 'RUB', kopecks: 'hide' })}</Text>
               </Pressable>
             ) : null}
             <Text style={styles.footnote}>

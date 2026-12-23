@@ -9,7 +9,7 @@ import type {
 } from '@/domain/types';
 import { FLAT_RATE, isAgentYear, isPlatformTaxed } from './ndfl';
 import { calcAssetTax, DEPOSIT_TAX_EXEMPT_YEARS } from './tax';
-import { addDays, clamp, dayIndex, daysInMonth, daysInYear, diffDays, parseLocal } from './dayCount';
+import { addDays, clamp, dayIndex, daysInMonth, daysInYear, diffDays, parseLocal, yearShare } from './dayCount';
 
 /** Версия движка — пишется в Snapshot, чтобы история не «плыла» при смене формул. */
 export const ENGINE_VERSION = '1.3.0';
@@ -256,15 +256,15 @@ export function payoutBoundaryDates(
   if (!step) return [];
   const open = parseLocal(asset.openDate);
   const out: string[] = [];
-  const d = instrument.behavior === 'perpetual'
-    // первое начисление — первое число месяца через период после открытия
-    ? new Date(open.getFullYear(), open.getMonth() + step, 1)
-    : (() => { const x = new Date(open); x.setMonth(x.getMonth() + step); return x; })();
-  for (let k = 0; k < 2000; k++) {
-    const iso = isoOf(d);
+  // Бессрочный платит первого числа. Срочный — в день открытия, а если в месяце
+  // такого нет, в последний его день: каждую дату считаем от ОТКРЫТИЯ, иначе
+  // после короткого месяца 31-е навсегда сползает на первые числа.
+  const day = instrument.behavior === 'perpetual' ? 1 : open.getDate();
+  for (let k = 1; k <= 2000; k++) {
+    const first = new Date(open.getFullYear(), open.getMonth() + step * k, 1);
+    const iso = isoOf(new Date(first.getFullYear(), first.getMonth(), Math.min(day, daysInMonth(first))));
     if (iso > untilIso) break;
     out.push(iso);
-    d.setMonth(d.getMonth() + step);
   }
   return out;
 }
@@ -398,7 +398,7 @@ function walkAccrualAt(
     let sum = 0;
     const cuts = [from, ...rts.map((p) => p.idx).filter((d) => d > from && d < to), to];
     for (let k = 1; k < cuts.length; k++) {
-      sum += annualYield(principal, rateAtIdx(rts, cuts[k - 1]), tier) * ((cuts[k] - cuts[k - 1]) / 365);
+      sum += annualYield(principal, rateAtIdx(rts, cuts[k - 1]), tier) * yearShare(cuts[k - 1], cuts[k] - cuts[k - 1]);
     }
     return sum;
   };
@@ -423,7 +423,8 @@ function walkAccrualAt(
         balanceNow: principal + pending,
         accrued,
         realised,
-        earnedInBody,
+        // Ещё не причисленное — тоже проценты, а не свои деньги.
+        earnedInBody: earnedInBody + pending,
         interestOnAccount: paidPool() + earnedInBody + pending,
       });
       sampleAt++;
@@ -487,8 +488,9 @@ function walkAccrualAt(
         earnedInBody = Math.max(0, earnedInBody + pending - rest);
         principal = explicitAmount + fromPaid;
       } else {
-        // Факт из банка перекрывает и не свёрнутые в тело проценты модели.
+        // Новый остаток включает и не свёрнутые в тело проценты — их и помечаем.
         principal = explicitAmount;
+        earnedInBody += pending;
       }
       pending = 0;
     }
@@ -513,7 +515,7 @@ function walkAccrualAt(
       if (earningDays <= 0) continue;
       accrued += fact
         ? fact.perDay * earningDays
-        : annualYield(principal, rateAtIdx(rts, date), tier) * (earningDays / 365);
+        : annualYield(principal, rateAtIdx(rts, date), tier) * yearShare(date, earningDays);
       continue;
     }
 
@@ -525,6 +527,7 @@ function walkAccrualAt(
     const nextAmount = nextFirst?.amount;
     if (nextAmount !== undefined && segmentEndsAtNext && nextFirst?.isCorrection) {
       accrued += nextAmount - (principal + pending);
+      earnedInBody += nextAmount - principal;
       principal = nextAmount;
       pending = 0;
       continue;
@@ -532,7 +535,7 @@ function walkAccrualAt(
 
     // Срок вышел — деньги лежат, проценты больше не идут.
     if (date >= stopIdx) continue;
-    const growth = annualYield(principal, rateAtIdx(rts, date), tier) * (segmentDays / 365);
+    const growth = annualYield(principal, rateAtIdx(rts, date), tier) * yearShare(date, segmentDays);
     pending += growth;
     accrued += growth;
     // Отрезок ровно упирается в границу периода капитализации — сворачиваем.
@@ -574,7 +577,7 @@ export interface AccrualPoint {
   balanceNow: number;
   accrued: number;
   currentValue: number;
-  /** Доход за день на эту дату. До дня открытия — 0, как и в calculate. */
+  /** Доход за день на эту дату. До открытия и со дня окончания — 0, как и в calculate. */
   incomePerDay: number;
 }
 
@@ -607,17 +610,19 @@ export function accrualSeries(
   const pts = walkAccrualAt(timeline, rates, mode, payout, idx, tier, realisations, accrualStop(asset));
 
   const openIdx = dayIndex(asset.openDate);
+  const endIdx = accrualStop(asset);
   return idx.map((sampleIdx, k) => {
     const { balanceNow, accrued, realised } = pts[k];
     const rate = rateAtIdx(rateIdx, sampleIdx);
-    const started = sampleIdx >= openIdx;
+    // День окончания уже не работает: последние проценты — за день до него.
+    const earning = sampleIdx >= openIdx && (endIdx === undefined || sampleIdx < endIdx);
     return {
       balanceNow,
       accrued,
       // Реализованное больше не висит сверху: оно либо уже в теле, либо ушло
       // в кошелёк. Без вычета эти деньги считались бы дважды.
       currentValue: mode === 'capitalize' ? balanceNow : balanceNow + accrued - realised,
-      incomePerDay: started ? annualYield(balanceNow, rate, tier) / daysInYear(dates[k]) : 0,
+      incomePerDay: earning ? annualYield(balanceNow, rate, tier) / daysInYear(dates[k]) : 0,
     };
   });
 }
@@ -953,7 +958,7 @@ export function calculate(
   // бывало: вклад, закончившийся месяц назад, исправно добавлял себя в
   // «Сегодня принесёт». Это та же дыра, что и с ещё не открытым активом,
   // только на другом конце жизни.
-  const ended = asset.endDate !== undefined && diffDays(now, asset.endDate) < 0;
+  const ended = asset.endDate !== undefined && diffDays(now, asset.endDate) <= 0;
   const earning = started && !ended;
   const incomePerDay = earning ? annualYield(balanceNow, currentRate, tier) / daysInYear(now) : 0;
   // Прогноз вперёд (месяц/год) — от ТЕКУЩЕГО баланса, а не от суммы открытия:

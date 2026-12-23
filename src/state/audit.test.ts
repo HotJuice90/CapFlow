@@ -1,8 +1,9 @@
-import { accrualSeries, calculate, keepMovements } from '@/calc';
+import { accrualSeries, calculate, keepMovements, payoutBoundaryDates } from '@/calc';
 import type { Asset, BalanceAdjustment, FinancialInstrument } from '@/domain/types';
 import { emptyAppData, type AppData } from '@/storage/types';
+import { migrate } from '@/storage/migrate';
 import { historyYear } from './history';
-import { analyticsSummary, assetOutcome, dayContributions, findAssetView, monthlyIncomeForecast, monthlyIncomeHistory, monthlyTaxForecast, portfolioSummary } from './selectors';
+import { analyticsSummary, assetOutcome, calendarEvents, dayContributions, findAssetView, monthlyIncomeForecast, monthlyIncomeHistory, monthlyTaxForecast, payoutDetails, portfolioSummary } from './selectors';
 import { taxYear } from './taxYear';
 
 /**
@@ -166,4 +167,85 @@ describe('прогноз дохода за год у бессрочных', () =
     const a = { ...base, amount: 3_000_000, rateCapAmount: 1_000_000, rateAboveCap: 5 };
     expect(analyticsSummary(make(savings(false), [a])).incomePerYear).toBeCloseTo(260_000, 4);
   });
+});
+
+test('вклад от 31-го числа: выплата в последний день короткого месяца, дальше снова 31-го', () => {
+  const i = deposit({ payoutPeriod: 'monthly' });
+  expect(payoutBoundaryDates({ ...base, openDate: '2026-08-31', endDate: '2027-08-31' }, i, '2027-03-31')).toEqual([
+    '2026-09-30', '2026-10-31', '2026-11-30', '2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31',
+  ]);
+  expect(payoutBoundaryDates({ ...base, openDate: '2026-01-31' }, { ...savings(false), payoutPeriod: 'monthly' }, '2026-03-31'))
+    .toEqual(['2026-02-01', '2026-03-01']);
+});
+
+test('календарь: день выплаты по графику движка, день окончания без дохода, «освободится» как на карточке', () => {
+  setNow('2026-12-20');
+  const monthly = make({ ...savings(false), payoutPeriod: 'monthly' }, [base]);
+  const payDays = Array.from({ length: 30 }, (_, k) => `2026-11-${String(k + 1).padStart(2, '0')}`)
+    .filter((d) => dayContributions(monthly, d)[0].isPayoutDay);
+  expect(payDays).toEqual(['2026-11-01']);
+
+  // Лимит съеден другим счётом: раньше календарь вычитал налог, которого банк не удержит.
+  const big: Asset = { ...base, id: 'b', instrumentId: 's', amount: 5_000_000 };
+  const a: Asset = { ...base, openDate: '2026-06-25', endDate: '2026-12-25' };
+  const data: AppData = { ...make(deposit(), [a, big]), instruments: [deposit(), { ...savings(false), id: 's' }] };
+  const want = byDays('2026-06-25', '2026-12-25', false);
+  expect(assetOutcome(findAssetView(data, 'a')!, data, '2026-12-20').atMaturity).toBeCloseTo(want, 4);
+  expect(calendarEvents(data)[0].amount).toBeCloseTo(want, 4);
+  const month = monthlyIncomeForecast({ ...data, assets: [a] }, 2026, 11);
+  expect(month.flatMap((d) => d.changes).find((c) => c.kind === 'end')!.amount).toBeCloseTo(want, 4);
+  expect(month.reduce((s, d) => s + d.total, 0)).toBeCloseTo((1_000_000 * 0.16 * 24) / 365, 4);
+});
+
+test.each(['monthly', 'quarterly'] as const)('«вложено» при капитализации (%s) — только свои деньги', (payoutPeriod) => {
+  const i = { ...savings(true), payoutPeriod };
+  for (const d of ['2026-02-25', '2026-06-29', '2026-12-20']) {
+    expect(calculate(base, i, params, d).invested).toBeCloseTo(1_000_000, 6);
+  }
+  const top = calculate(move(base, i, '2026-06-20', 100_000), i, params, '2026-12-20');
+  expect(top.invested).toBeCloseTo(1_100_000, 4);
+  const fixed = { ...base, balanceAdjustments: [{ id: 'f', date: '2026-05-20', amount: 1_050_000, isCorrection: true }] };
+  const d = calculate(fixed, i, params, '2026-12-20');
+  expect(d.invested).toBeCloseTo(1_000_000, 4);
+  expect(d.invested + d.accrued).toBeCloseTo(d.currentValue, 4);
+});
+
+test('високосный год: 16% с миллиона за год — ровно 160 000', () => {
+  const a = { ...base, openDate: '2028-01-01', endDate: '2029-01-01' };
+  const d = calculate(a, deposit(), params, '2028-05-01');
+  expect(d.incomeTotalTerm).toBeCloseTo(160_000, 6);
+  expect(d.incomePerDay * 366).toBeCloseTo(160_000, 6);
+});
+
+test('основная валюта не рубль: лимит 2026 года всё равно рублёвый', () => {
+  setNow('2026-12-20');
+  const rub = migrate(make(savings(false), [{ ...base, amount: 3_000_000 }]));
+  const usd: AppData = { ...rub, settings: { ...rub.settings, defaultCurrency: 'USD' } };
+  const rate = usd.rates.USD;
+  expect(taxYear(rub, 2026).fact.tax).toBeGreaterThan(0);
+  expect(taxYear(usd, 2026).fact.tax * rate).toBeCloseTo(taxYear(rub, 2026).fact.tax, 4);
+  expect(analyticsSummary(usd).taxYearSelf * rate).toBeCloseTo(analyticsSummary(rub).taxYearSelf, 4);
+  expect(monthlyTaxForecast(usd, 2026, 10) * rate).toBeCloseTo(monthlyTaxForecast(rub, 2026, 10), 4);
+});
+
+test('выплата в 2027: ноль, пока лимит банка не выбран, а за год — ровно удержанное', () => {
+  setNow('2027-12-20');
+  const i: FinancialInstrument = { ...savings(false), payoutPeriod: 'monthly' };
+  const data = make(i, [{ ...base, amount: 2_000_000 }, { ...base, id: 'b', amount: 1_000_000 }]);
+  const taxes = Array.from({ length: 12 }, (_, m) => ['a', 'b']
+    .reduce((s, id) => s + payoutDetails(data, id, `2027-${String(m + 1).padStart(2, '0')}-01`)!.tax, 0));
+  expect(taxes[0]).toBe(0);
+  expect(taxes[11]).toBeGreaterThan(0);
+  expect(taxes.reduce((s, x) => s + x, 0)).toBeCloseTo(taxYear(data, 2027).full.withheld, 4);
+});
+
+test('«вернулось» у закрытого — факт из кошелька, а не пересчёт', () => {
+  setNow('2026-12-20');
+  const closed: Asset = { ...base, status: 'closed', closedDate: '2026-10-01' };
+  const entry = { id: 'f', date: '2026-10-01', amount: 1_000_000.29, currency: 'RUB' as const, comment: 'Закрытие: Счёт', createdAt: '' };
+  const data = migrate({ ...make(savings(false), [closed]), freeCapitalEntries: [entry] });
+  expect(assetOutcome(findAssetView(data, 'a')!, data, '2026-10-01').payout).toBe(1_000_000.29);
+  // Две одинаковые записи — неоднозначно, не угадываем.
+  const twice = migrate({ ...make(savings(false), [closed]), freeCapitalEntries: [entry, { ...entry, id: 'g' }] });
+  expect(twice.assets[0].closedPayout).toBeUndefined();
 });

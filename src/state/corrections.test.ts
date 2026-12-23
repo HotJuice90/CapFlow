@@ -161,7 +161,7 @@ describe('исправление и другие операции', () => {
   test('в истории операций — расхождение с моделью, а не весь доход', () => {
     const a = mk(m);
     const e = assetTimeline(a, inst(m), emptyAppData().params).find((x) => x.isCorrection);
-    expect(e?.amountDelta).toBeCloseTo(FACT - (2_000_000 + (2_000_000 * 0.16 * 554) / 365), 4);
+    expect(e?.amountDelta).toBeCloseTo(FACT - (2_000_000 + 2_000_000 * 0.16 * (297 / 366 + 257 / 365)), 4); // 2024-й високосный
   });
 });
 

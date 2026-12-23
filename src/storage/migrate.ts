@@ -61,6 +61,19 @@ export function migrate(data: AppData): AppData {
     }
   });
 
+  // Сколько вернулось при закрытии, раньше не запоминали: число пересчитывалось и
+  // после правки формул расходилось с кошельком. Берём факт из записи кошелька,
+  // которую приложение сделало при закрытии, — если она находится однозначно.
+  next.assets = next.assets.map((a) => {
+    if (a.status === 'active' || a.closedPayout !== undefined || !a.closedDate) return a;
+    const nameOf = (x: typeof a) => x.title || next.instruments.find((i) => i.id === x.instrumentId)?.name;
+    const name = nameOf(a);
+    const twins = next.assets.filter((x) => x.closedDate === a.closedDate && x.currency === a.currency && nameOf(x) === name);
+    const hits = next.freeCapitalEntries.filter((e) =>
+      e.date === a.closedDate && e.currency === a.currency && e.amount > 0 && e.comment === `Закрытие: ${name}`);
+    return twins.length === 1 && hits.length === 1 ? { ...a, closedPayout: hits[0].amount } : a;
+  });
+
   // Смена фирменного цвета банка в реестре (src/domain/banks.ts) НЕ доходит до
   // уже заведённых площадок: цвет копируется в организацию в момент создания
   // (`color: bank.color`) и дальше живёт в данных. Поэтому переносим точечно —

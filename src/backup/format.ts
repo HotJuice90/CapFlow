@@ -53,7 +53,7 @@ function fits(v: unknown, shape: Record<string, Check>): boolean {
 /** Только поля, без которых экраны и расчёт падают или считают NaN. */
 const ASSET: Record<string, Check> = {
   id: str, instrumentId: str, amount: num, rate: num, currency, openDate: date,
-  endDate: opt(date), closedDate: opt(date), status: oneOf('active', 'closed', 'archived'),
+  endDate: opt(date), closedDate: opt(date), closedPayout: opt(num), status: oneOf('active', 'closed', 'archived'),
   balanceAdjustments: opt(listOf({ date, amount: num })),
   rateAdjustments: opt(listOf({ date, rate: num })),
   payouts: opt(listOf({ date, action: oneOf('keep', 'wallet') })),

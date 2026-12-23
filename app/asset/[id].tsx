@@ -143,7 +143,7 @@ export default function AssetScreen() {
     const atClose = { ...view, derived: calculate(view.asset, view.instrument, data.params, closeIso, 0) };
     const payout = assetOutcome(atClose, data, closeIso).payout;
     const finish = async (toFree: boolean) => {
-      await setAssetStatus(id, 'closed', closeIso);
+      await setAssetStatus(id, 'closed', closeIso, payout);
       if (toFree && payout > 0) {
         await addFreeCapitalEntry({
           id: uid('fce-'),

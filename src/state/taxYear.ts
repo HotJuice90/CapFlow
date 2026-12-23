@@ -1,6 +1,6 @@
 import type { Asset, CurrencyCode, FinancialInstrument, Organization, TaxYearRecord } from '@/domain/types';
 import {
-  AGENT_REGIME_FROM, bankWithheld, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, interestTax, isAgentYear, isPlatformTaxed,
+  addDays, AGENT_REGIME_FROM, bankWithheld, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, interestTax, isAgentYear, isPlatformTaxed,
   marginalRate, ndflRatesBetween, otherIncomeOf, paidIncomeSeries, parseLocal, type TaxYearsContext,
 } from '@/calc';
 import type { AppData } from '@/storage/types';
@@ -102,9 +102,11 @@ export function taxFreeLimitOf(data: AppData, year: number, now: Date = new Date
     return rub / effectiveRate(data, data.settings.defaultCurrency);
   }
   // Лимит, вписанный руками, относится к 2026 году и после Нового года остаётся за ним.
-  if (data.params.taxFreeLimitManual && year === SETTINGS_YEAR) return data.params.taxFreeLimit;
-  if (year < now.getFullYear()) return taxFreeLimitForYear(data.keyRateHistory, year);
-  return data.params.taxFreeLimit;
+  const manual = data.params.taxFreeLimitManual && year === SETTINGS_YEAR;
+  const rub = !manual && year < now.getFullYear()
+    ? taxFreeLimitForYear(data.keyRateHistory, year)
+    : data.params.taxFreeLimit;
+  return rub / effectiveRate(data, data.settings.defaultCurrency);
 }
 
 function otherIncomeIn(data: AppData, year: number, now: Date): number {
@@ -116,6 +118,30 @@ function otherIncomeIn(data: AppData, year: number, now: Date): number {
 export function flatTaxRate(data: AppData, asset: Asset, instrument: FinancialInstrument, year: number): number {
   if (!isAgentYear(year)) return data.params.taxRate;
   return isPlatformTaxed(asset, instrument, year) ? FLAT_RATE : marginalRate(otherIncomeOf(data.params));
+}
+
+/** Настройки налога с лимитом текущего года, переведённым в валюту `currency`. */
+export function taxParamsIn(data: AppData, currency: CurrencyCode, now: Date = new Date()): AppData['params'] {
+  const limit = taxFreeLimitOf(data, now.getFullYear(), now) * crossRate(data, data.settings.defaultCurrency, currency);
+  return { ...data.params, taxFreeLimit: limit };
+}
+
+/**
+ * Налог, который банк удержит с выплат актива за день `date`, в валюте актива.
+ * Банк считает нарастающим итогом с 1 января: пока его лимит не выбран — ноль.
+ * Площадка удерживает плоско. До 2027 года — плоская оценка, как раньше.
+ */
+export function payoutTax(
+  data: AppData, asset: Asset, instrument: FinancialInstrument, date: string, amount: number, now: Date = new Date(),
+): number {
+  const year = parseInt(date.slice(0, 4), 10);
+  if (!isAgentYear(year) || isPlatformTaxed(asset, instrument, year)) {
+    return (amount * flatTaxRate(data, asset, instrument, year)) / 100;
+  }
+  const [before, after] = taxCurve(data, year, [date, addDays(date, 1)], now);
+  const org = (p: TaxPoint) => p.byOrg.get(instrument.organizationId) ?? { paid: 0, withheld: 0 };
+  const paid = org(after).paid - org(before).paid;
+  return paid > 0 ? amount * Math.min(1, (org(after).withheld - org(before).withheld) / paid) : 0;
 }
 
 /**
@@ -144,7 +170,7 @@ export function taxContextFor(
       used[y] = (limitUsedByYear?.[y] ?? (y === nowYear ? limitUsedNow : 0)) * baseToAsset;
       if (isLimitEstimated(y, now)) estimatedYears.push(y);
     } else if (y < nowYear) {
-      limitForYear[y] = taxFreeLimitOf(data, y, now);
+      limitForYear[y] = taxFreeLimitOf(data, y, now) * baseToAsset;
     }
   }
   return { limitUsedByYear: used, limitForYear, rateForYear, estimatedYears };

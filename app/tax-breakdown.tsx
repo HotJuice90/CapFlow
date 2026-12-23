@@ -7,7 +7,7 @@ import { OrgLogo } from '@/components/BankLogo';
 import { isAgentYear } from '@/calc';
 import { useData } from '@/state/DataContext';
 import { analyticsSummary } from '@/state/selectors';
-import { bankTaxRows, taxYear } from '@/state/taxYear';
+import { bankTaxRows, taxFreeLimitOf, taxYear } from '@/state/taxYear';
 import { limitEta, limitEtaRow, limitEtaUntil } from '@/lib/taxLimit';
 import { tokens, font, hexToRgba, textRole } from '@/theme';
 import { formatMoney, formatPercent, formatRates } from '@/format';
@@ -163,7 +163,7 @@ function CurrentOldYear() {
   const money = (v: number) => formatMoney(v, { currency: cur, kopecks: 'hide' });
 
   const year = new Date().getFullYear();
-  const limit = data.params.taxFreeLimit;
+  const limit = taxFreeLimitOf(data, year);
   const over = s.selfAccrued > limit;
   const remainNow = Math.max(0, limit - s.selfAccrued);
   const eta = limitEta(remainNow, s.selfIncomePerDay, over);
