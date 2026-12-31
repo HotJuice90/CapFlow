@@ -1,4 +1,4 @@
-import { lastMeeting, meetingOutcome, nextMeeting, shouldSyncKeyRate } from './keyRateMeetings';
+import { lastMeeting, meetingOutcome, nextMeeting, shouldSyncKeyRate, upcomingMeetings, latestDisplayedMeeting } from './keyRateMeetings';
 
 const meetings = ['2026-07-24', '2026-09-11', '2026-10-23'];
 
@@ -46,4 +46,28 @@ describe('shouldSyncKeyRate', () => {
   it('график кончился, но сверка давно — всё равно сверяемся', () => {
     expect(shouldSyncKeyRate('2026-11-01T10:00:00.000Z', new Date(2027, 5, 1), meetings)).toBe(true);
   });
+});
+
+describe('календарь на экране ставки', () => {
+  const now = new Date('2026-12-31T21:05:00Z');
+  it('показывает все будущие заседания следующего года из резерва', () => {
+    const dates = upcomingMeetings(now);
+    expect(dates).toHaveLength(8);
+    expect(dates[0]).toBe('2027-02-12');
+  });
+  it('показывает перенос, а не дублирует старую дату', () => {
+    const dates = upcomingMeetings(now);
+    const updated = ['2027-02-15', ...dates.slice(1)];
+    expect(upcomingMeetings(now, updated)).toEqual(updated);
+  });
+  it('показывает заседание сегодняшнего дня до времени решения', () => {
+    expect(upcomingMeetings(new Date('2027-02-12T10:29:00Z'))[0]).toBe('2027-02-12');
+    expect(upcomingMeetings(new Date('2027-02-12T10:30:00Z'))[0]).toBe('2027-03-19');
+  });
+});
+
+test('показываем только последнее заседание, не заменяя дату изменения ставки', () => {
+  expect(latestDisplayedMeeting(new Date('2026-12-31T12:00:00Z'))).toBe('2026-12-18');
+  expect(latestDisplayedMeeting(new Date('2026-12-18T10:29:00Z'))).toBe('2026-10-23');
+  expect(latestDisplayedMeeting(new Date('2026-12-18T10:30:00Z'))).toBe('2026-12-18');
 });

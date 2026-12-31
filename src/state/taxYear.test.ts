@@ -304,3 +304,26 @@ describe('строки для экранов', () => {
     expect(bondImpact.paid).toBeCloseTo(100_000, 2);
   });
 });
+
+test.each([
+  { banks: ['A', 'B'], held: 0, due: 6000 },
+  { banks: ['A'], held: 5200, due: 800 },
+  { banks: ['A', 'A'], held: 5200, due: 800 },
+])('ФНС 2027, прочая база 2,4 млн, банки $banks', ({ banks, held, due }) => {
+  const data = make(banks.map((bank, i) => paying(String(i), bank, 200_000 / banks.length)));
+  data.params.incomeOver24 = true; // Включает ввод прочего дохода в настройках.
+  data.params.otherIncome = { year: 2027, amount: 2_400_000, basis: 'yearGross' };
+  const { full } = taxYear(data, 2027, mid);
+  expect(full.withheld).toBeCloseTo(held, 5);
+  expect(full.toPay).toBeCloseTo(due, 5);
+  expect(full.tax).toBeCloseTo(6000, 5);
+  expectPartsMatch(full);
+});
+
+test('выплата в 2026 остаётся без агентского удержания и со сроком 01.12.2027', () => {
+  const data = make([paying('1', 'A', 200_000, { openDate: '2026-01-10', endDate: '2026-12-10' })]);
+  const y = taxYear(data, 2026, mid);
+  expect(y.dueDate).toBe('2027-12-01');
+  expect(y.full.withheld).toBe(0);
+  expect(y.full.toPay).toBeCloseTo(5200, 5);
+});

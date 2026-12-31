@@ -89,10 +89,11 @@ export function useRatesActions(data: AppData, persist: Persist): RatesActions {
   }, [persist]);
 
   const refreshKeyRate = useCallback(async () => {
-    void syncMeetings(persist);
+    // Ручное обновление этого экрана завершается после обеих сверок.
+    const calendar = syncMeetings(persist);
     const stored = data.keyRateHistory.length > 0 ? data.keyRateHistory : KEY_RATE_HISTORY;
     const fromDate = stored[0]?.date ?? EARLIEST_DATE;
-    const fetched = await fetchKeyRateHistory(fromDate);
+    const [fetched] = await Promise.all([fetchKeyRateHistory(fromDate), calendar]);
     await persist((prev) => {
       const base = prev.keyRateHistory.length > 0 ? prev.keyRateHistory : KEY_RATE_HISTORY;
       const merged = mergeKeyRateHistory(base, fetched);

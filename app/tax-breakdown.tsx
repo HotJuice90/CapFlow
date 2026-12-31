@@ -57,7 +57,7 @@ function YearCalc({ year }: { year: number }) {
   const current = year === new Date().getFullYear();
   const p = current ? ty.fact : ty.full;
   const banks = useMemo(() => bankTaxRows(data, p), [data, p]);
-  const over = p.paid > p.limit;
+  const over = p.base > 0 || p.toPay >= 1 || (ty.agent && p.platform.income > 0);
   const remain = Math.max(0, p.limit - p.paid);
   const eta = current ? limitEta(remain, s.selfIncomePerDay, over) : null;
   const owes = p.toPay >= 1;
@@ -82,19 +82,25 @@ function YearCalc({ year }: { year: number }) {
           {!over ? (current ? 'Осталось без налога' : 'Налога нет') : owes ? `${current ? '~ ' : ''}Доплатить ${due}` : `Налог за ${year} год`}
         </Text>
         <Text style={[st.hero, over && { color: tokens.value.tax }]} numberOfLines={1} adjustsFontSizeToFit>
-          {money(!over ? (current ? remain : 0) : owes ? p.toPay : p.withheld)}
+          {money(!over ? (current ? remain : 0) : owes ? p.toPay : p.withheld + (ty.agent ? p.platform.tax : 0))}
         </Text>
         {eta ? <Text style={st.heroHint}>{limitEtaUntil(eta)}</Text> : null}
-        {over && !owes && ty.agent ? <Text style={st.heroHint}>Всё удержали банки, доплачивать не нужно</Text> : null}
+        {over && !owes && ty.agent ? <Text style={st.heroHint}>По оценке доплаты нет</Text> : null}
       </View>
 
       <Panel tint={tokens.accent.base} icon="calculator-variant-outline" title="Как посчитали" column>
         <Step label={ty.agent ? 'Проценты по всем банкам' : 'Проценты за год'} value={money(p.paid)} />
         <Step label={`Лимит на ${year} год`} value={`− ${money(p.limit)}`} />
-        <Step label="Облагается" value={money(p.base)} strong />
-        <Step label={`Налог ${formatRates(ty.rates)}`} value={money(p.tax)} />
+        {!!p.carry && <Step label="Льгота прошлых лет" value={money(p.carry)} />}
+        {ty.agent && p.platform.income > 0 && <Step label="ЦФА и купоны" value={money(p.platform.income)} />}
+        <Step label="Облагается" value={money(p.base + (ty.agent ? p.platform.income : 0))} strong />
+        <Step label={`Налог ${formatRates(ty.rates)}`} value={money(p.tax + (ty.agent ? p.platform.tax : 0))} />
+        {ty.agent && p.platform.tax > 0 && <Step label="Удержание площадок (оценка)" value={money(p.platform.tax)} />}
         {ty.agent ? <Step label="Удержали банки" value={p.withheld >= 0.5 ? `− ${money(p.withheld)}` : money(0)} /> : null}
         <Step label={`${current ? '~ ' : ''}Доплатить ${due}`} value={money(p.toPay)} strong />
+        {ty.agent && p.withheld > p.tax + 0.01 && <Text style={st.note}>Удержания могут превышать расчётный налог. Сверьте итог с ФНС. Возврат в капитал не зачислен.</Text>}
+        {data.assets.some(a => a.currency !== 'RUB') && <Text style={st.note}>Валютный доход оценён приблизительно. Для проверки нужен курс ЦБ на дату каждой выплаты.</Text>}
+        {ty.agent && <Text style={st.note}>Перенос лимита рассчитан только для отдельного длинного вклада без других вкладов в прошлые годы. Удержания по купонам и ЦФА оценены по ставке 13%. Не дублируйте эти доходы в прочем доходе.</Text>}
         {why ? <Text style={[st.note, st.why]}>{why}</Text> : null}
         {!ty.agent && owes ? <Text style={[st.note, st.why]}>ФНС пришлёт уведомление.</Text> : null}
       </Panel>
@@ -116,7 +122,7 @@ function YearCalc({ year }: { year: number }) {
 
       {current ? (
         <Panel tint={tokens.semantic.warning} icon="calendar-month-outline" title="Прогноз на конец года">
-          <Col label="~ налог" value={money(ty.full.tax)} />
+          <Col label="~ налог" value={money(ty.full.tax + (ty.agent ? ty.full.platform.tax : 0))} />
           <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.semantic.warning, 0.2) }]} />
           <Col label="~ удержат банки" value={money(ty.full.withheld)} />
           <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.semantic.warning, 0.2) }]} />
@@ -125,7 +131,7 @@ function YearCalc({ year }: { year: number }) {
       ) : null}
 
       {ty.full.platform.tax >= 1 ? (
-        <Panel tint={tokens.category.dfa} icon="certificate-outline" title={ty.agent ? 'ЦФА и купоны: налог без лимита' : 'Налог удержала площадка (не входит в лимит)'}>
+        <Panel tint={tokens.category.dfa} icon="certificate-outline" title={ty.agent ? 'ЦФА и купоны · оценка удержаний' : 'Налог удержала площадка (не входит в лимит)'}>
           {current ? (
             <>
               <Col label="Налог на сегодня" value={money(p.platform.tax)} />

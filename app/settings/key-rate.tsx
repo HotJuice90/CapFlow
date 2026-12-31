@@ -9,6 +9,7 @@ import { SpinIcon } from '@/components/SpinIcon';
 import { RefreshIcon } from '@/components/RefreshIcon';
 import { boxShadow } from '@/theme/shadow';
 import { useData } from '@/state/DataContext';
+import { latestDisplayedMeeting, upcomingMeetings } from '@/domain/keyRateMeetings';
 import { appAlert } from '@/lib/dialog';
 import { tokens, font, hexToRgba } from '@/theme';
 import { formatDateFull, plural } from '@/format/date';
@@ -19,6 +20,9 @@ import { tapBuzz, successBuzz, warnBuzz } from '@/lib/haptics';
 const TREND_DOWN = '#18C186';
 const TREND_UP = '#C11848';
 const TREND_FLAT = '#6693A9';
+
+// Календарная дата ЦБ задана по Москве, без преобразования в часовой пояс устройства.
+const meetingDateLabel = (iso: string) => iso.split('-').reverse().join('.');
 
 function formatRate(v: number): string {
   return Number.isInteger(v) ? String(v) : String(v).replace('.', ',');
@@ -105,6 +109,10 @@ export default function KeyRateScreen() {
   const insets = useSafeAreaInsets();
   const { data, refreshKeyRate } = useData();
   const [loading, setLoading] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const now = new Date();
+  const meetings = upcomingMeetings(now, data.meetingCalendar?.dates);
+  const last = latestDisplayedMeeting(now, data.meetingCalendar?.dates);
 
   // Сохранённая история (см. AppData.keyRateHistory) — не гоняем весь список
   // с сети каждый раз, только домердживаем свежее по кнопке.
@@ -200,7 +208,38 @@ export default function KeyRateScreen() {
           </Svg>
           <Text style={styles.percent}>%</Text>
         </View>
+        {last && <Text style={styles.latestMeeting}>Последнее заседание {meetingDateLabel(last)}</Text>}
+      </View>
 
+      <View style={styles.meetingCard}>
+        <Pressable
+          style={styles.meetingHeader}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: calendarOpen }}
+          onPress={() => { tapBuzz(); setCalendarOpen(open => !open); }}
+        >
+          <View style={[styles.iconBox, styles.iconFlat, { height: 49, alignSelf: 'center' }]}>
+            <MaterialIcons name="event" size={22} color={tokens.accent.base} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowDate}>Ближайшее заседание ЦБ</Text>
+            <Text style={styles.meetingDate}>{meetings[0] ? meetingDateLabel(meetings[0]) : 'Нет данных'}</Text>
+          </View>
+          <MaterialIcons name={calendarOpen ? 'expand-less' : 'expand-more'} size={24} color={tokens.text.secondary} />
+        </Pressable>
+        {calendarOpen && (
+          <View style={styles.meetingList}>
+            <Text style={styles.rowDate}>Календарь заседаний</Text>
+            {meetings.map(date => (
+              <View style={styles.meetingListRow} key={date}>
+                <Text style={styles.meetingListDate}>{meetingDateLabel(date)}</Text>
+                {date === meetings[0] && <Text style={styles.cardSubtitle}>Ближайшее</Text>}
+              </View>
+            ))}
+            {!meetings.length && <Text style={styles.cardSubtitle}>Обновите данные, чтобы проверить расписание.</Text>}
+            <Text style={styles.cardSubtitle}>{data.meetingCalendar ? 'Сверено с ЦБ: ' + formatDateFull(data.meetingCalendar.checkedAt) : 'Встроенное расписание ЦБ'}</Text>
+          </View>
+        )}
       </View>
 
       {/* «Динамика» — без общего белого бенто: заголовок и плашки лежат прямо
@@ -259,6 +298,7 @@ const styles = StyleSheet.create({
 
   hero: { alignItems: 'center', justifyContent: 'center', paddingVertical: tokens.spacing.xl },
   glow: { position: 'absolute', top: 60 },
+  latestMeeting: { fontFamily: font.regular, color: tokens.text.secondary, fontSize: tokens.typography.body, marginTop: tokens.spacing.sm },
   valueRow: { flexDirection: 'row', alignItems: 'flex-start' },
   percent: {
     fontFamily: font.semibold,
@@ -268,6 +308,19 @@ const styles = StyleSheet.create({
     marginTop: 4,
     marginLeft: 2,
   },
+
+  meetingCard: {
+    borderRadius: 20,
+    marginBottom: tokens.spacing.xl,
+    backgroundColor: tokens.surface.rowTint,
+    padding: tokens.spacing.tight,
+    ...boxShadow(tokens.shadow.subtle),
+  },
+  meetingHeader: { flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.tight },
+  meetingDate: { fontFamily: font.semibold, fontSize: 18, color: tokens.text.primary, marginTop: 4 },
+  meetingList: { gap: tokens.spacing.tight, marginTop: tokens.spacing.md, paddingHorizontal: tokens.spacing.tight, paddingBottom: tokens.spacing.tight },
+  meetingListRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  meetingListDate: { fontFamily: font.medium, fontSize: 15, color: tokens.text.primary },
 
   cardHeader: {
     flexDirection: 'row',

@@ -6,6 +6,7 @@ import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 import { ScreenBackground } from '@/components/ScreenBackground';
 import { GradientFooter } from '@/components/GradientFooter';
 import { Card } from '@/components/Card';
+import { IisCard } from '@/components/IisCard';
 import { Toggle } from '@/components/Toggle';
 import { TextField, SelectField, Segmented } from '@/components/form/fields';
 import { useData } from '@/state/DataContext';
@@ -43,7 +44,41 @@ function behaviorFor(typeId: InstrumentTypeId): 'term' | 'perpetual' {
   return typeId === 'savings' ? 'perpetual' : 'term';
 }
 
-export default function InstrumentFormScreen() {
+export default function InstrumentRoute() {
+  const { type } = useLocalSearchParams<{ type?: string }>();
+  return type === 'iis' ? <IisInstrumentScreen /> : <InstrumentFormScreen />;
+}
+
+function IisInstrumentScreen() {
+  const { orgId, initialName } = useLocalSearchParams<{ orgId?: string; initialName?: string }>();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { data } = useData();
+  return (
+    <ScreenBackground>
+      <ScrollView
+        contentContainerStyle={{
+          paddingTop: tokens.spacing.screenTop,
+          paddingHorizontal: tokens.spacing.screenH,
+          paddingBottom: insets.bottom + tokens.spacing.xl,
+        }}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.header}>
+          <Pressable onPress={() => router.back()} hitSlop={12}>
+            <MaterialIcons name="close" size={26} color={tokens.text.primary} />
+          </Pressable>
+          <Text style={styles.headerTitle}>{data.iis ? 'ИИС-3' : 'Новый ИИС-3'}</Text>
+          <View style={{ width: 26 }} />
+        </View>
+        <IisCard initiallyEditing={!data.iis} initialName={initialName} organizationId={orgId} />
+      </ScrollView>
+    </ScreenBackground>
+  );
+}
+
+function InstrumentFormScreen() {
   const { id, orgId: orgIdParam, type: typeParam } = useLocalSearchParams<{ id?: string; orgId?: string; type?: InstrumentTypeId }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -196,6 +231,16 @@ export default function InstrumentFormScreen() {
                 </Pressable>
               );
             })}
+            {!editing && (
+              <Pressable
+                style={styles.typeChip}
+                accessibilityRole="button"
+                onPress={() => router.replace({ pathname: '/catalog/instrument', params: { type: 'iis', orgId, initialName: name.trim() || data.organizations.find(o => o.id === orgId)?.name } })}
+              >
+                <MaterialCommunityIcons name="briefcase-outline" size={16} color={tokens.category.iis} />
+                <Text style={[styles.typeChipText, { color: tokens.category.iis }]}>ИИС-3</Text>
+              </Pressable>
+            )}
           </ScrollView>
         </View>
         <Text style={styles.typeHint}>

@@ -10,6 +10,7 @@ import React, {
 import type { Organization, TaxYearRecord } from '@/domain/types';
 import { repository } from '@/storage/repository';
 import { appAlert } from '@/lib/dialog';
+import { saveAccount } from './cash';
 import { setReceipt } from '@/domain/iisRefund';
 import { type AppData, emptyAppData } from '@/storage/types';
 import { buildDemoData } from '@/data/seed';
@@ -245,7 +246,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       reload,
       saveReceipt: (year: number, previous?: AppData['freeCapitalEntries'][number], payment?: import('@/domain/iis').IisMovement) =>
         persist(prev => setReceipt(prev, year, previous, payment)),
-      saveIis: (iis: AppData['iis']) => persist(prev => ({ ...prev, iis })),
+      saveIis: (iis: AppData['iis']) => persist(prev => saveAccount(prev, iis)),
       ...assetActions,
       ...catalogActions,
       ...freeCapitalActions,

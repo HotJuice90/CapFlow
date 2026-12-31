@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo } from 'react';
+import { localDay } from '@/domain/iis';
+import { NumberField } from '@/components/form/fields';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useData } from '@/state/DataContext';
-import { payoutDetails, buildAssetViews, type PayoutDetails } from '@/state/selectors';
+import { convert, payoutDetails, buildAssetViews, type PayoutDetails } from '@/state/selectors';
 import { getPayoutSheet } from '@/lib/payoutSheet';
 import { OrgLogo } from '@/components/BankLogo';
 import { actionBuzz, successBuzz } from '@/lib/haptics';
@@ -50,19 +52,19 @@ export default function PayoutSheet() {
   if (rows.length === 0) return null;
 
   const cur = data.settings.defaultCurrency;
-  const total = rows.reduce((sum, r) => sum + r.details.amount, 0);
-  const totalTax = rows.reduce((sum, r) => sum + r.details.tax, 0);
+  const total = rows.reduce((sum, r) => sum + convert(r.details.amount, r.view.asset.currency, data), 0);
+  const totalTax = rows.reduce((sum, r) => sum + convert(r.details.tax, r.view.asset.currency, data), 0);
   const many = rows.length > 1;
   const date = rows[0].details.date;
 
-  const decide = async (r: { details: PayoutDetails; view: AssetView }, action: 'keep' | 'wallet') => {
-    if (r.details.locked) return;
+  const decide = async (r: { details: PayoutDetails; view: AssetView }, action: 'keep' | 'wallet' | 'undo', withheld: number) => {
+    if (r.details.locked || withheld < 0 || withheld > r.details.amount) return;
     action === 'wallet' ? successBuzz() : actionBuzz();
     await recordPayout({
       assetId: r.details.assetId,
       date: r.details.date,
       action,
-      amount: r.details.amount,
+      amount: r.details.amount, withheld, previousId: r.details.record?.id,
       currency: r.details.currency,
       comment: `Проценты: ${r.view.asset.title || r.view.instrument.name}`,
     });
@@ -108,8 +110,7 @@ export default function PayoutSheet() {
       ))}
 
       <Text style={st.hint}>
-        Если ничего не выбрать, проценты останутся на счёте. Выбор можно изменить,
-        пока деньги не переведены в свободные.
+        Изменение решения обновит связанную запись в свободных деньгах.
       </Text>
     </View>
   );
@@ -127,13 +128,18 @@ function PayoutBlock({
 }: {
   row: { details: PayoutDetails; view: AssetView };
   compact: boolean;
-  onDecide: (r: { details: PayoutDetails; view: AssetView }, action: 'keep' | 'wallet') => void;
+  onDecide: (r: { details: PayoutDetails; view: AssetView }, action: 'keep' | 'wallet' | 'undo', withheld: number) => void;
   onOpenAsset: () => void;
 }) {
   const { details, view } = row;
   const money = (v: number) => formatMoney(v, { currency: details.currency, kopecks: 'hide' });
   const name = view.asset.title || view.instrument.name;
   const chosen = details.record?.action;
+  const [held, setHeld] = useState<number | undefined>(Math.round(details.tax * 100) / 100);
+  const valid = held !== undefined && held >= 0 && held <= details.amount;
+  const past = !!view.asset.payoutsSince && details.date < view.asset.payoutsSince;
+  const future = details.date > localDay();
+  const canAdjust = details.date >= '2027-01-01' || !!view.asset.taxWithheldByBank;
 
   return (
     <View style={[st.block, compact && st.blockCompact]}>
@@ -158,7 +164,14 @@ function PayoutBlock({
         <MaterialCommunityIcons name="chevron-right" size={18} color={tokens.text.tertiary} />
       </Pressable>
 
-      {details.locked ? (
+      {!past && !future && !details.locked && canAdjust && <>
+        <NumberField label="Фактически удержано" value={held} onChange={setHeld} grouped />
+        <Text style={st.sub}>{valid ? 'Получено ' + money(details.amount - (held ?? 0)) : 'Проверьте сумму удержания'}</Text>
+      </>}
+      {details.record?.withheld !== undefined && <Pressable onPress={() => onDecide(row, 'undo', 0)}>
+        <Text style={st.hint}>Отменить выплату и связанное зачисление</Text>
+      </Pressable>}
+      {past ? <Text style={st.hint}>До начала учёта выплат</Text> : future ? <Text style={st.hint}>Прогноз. Подтвердить можно в день выплаты.</Text> : details.locked ? (
         <View style={st.done}>
           <MaterialCommunityIcons name="check-circle-outline" size={18} color={tokens.semantic.positive} />
           <Text style={st.doneText}>Переведено в свободные деньги</Text>
@@ -169,13 +182,13 @@ function PayoutBlock({
             icon="piggy-bank-outline"
             label="Оставить"
             active={chosen === 'keep'}
-            onPress={() => onDecide(row, 'keep')}
+            onPress={() => valid && onDecide(row, 'keep', held ?? 0)}
           />
           <ChoiceButton
             icon="wallet-outline"
             label="В свободные"
-            active={false}
-            onPress={() => onDecide(row, 'wallet')}
+            active={chosen === 'wallet'}
+            onPress={() => valid && onDecide(row, 'wallet', held ?? 0)}
           />
         </View>
       )}

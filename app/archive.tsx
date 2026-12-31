@@ -87,7 +87,7 @@ export default function ArchiveScreen() {
   }, [data]);
 
   const onRestore = (id: string, name: string) => {
-    appAlert(`Восстановить «${name}»?`, 'Актив вернётся в список и снова будет участвовать в расчётах.', [
+    appAlert(`Восстановить «${name}»?`, 'Связанное зачисление при закрытии отменится. Старые записи без связи проверьте вручную.', [
       { text: 'Отмена', style: 'cancel' },
       { text: 'Восстановить', onPress: async () => { await setAssetStatus(id, 'active'); successBuzz(); } },
     ]);

@@ -74,12 +74,12 @@ export function interestTax(paid: number, limit: number, otherIncome: number): n
   return ndfl(otherIncome + base) - ndfl(otherIncome);
 }
 
-/** Сколько банк должен был удержать с начала года со СВОИХ выплат: в 2027 —
- *  ровно 13% сверх лимита, с 2028 — по шкале. До 2027 банки не удерживали. */
+/** Сколько банк должен был удержать с начала года со СВОИХ выплат: с 2027 —
+ *  13% сверх лимита (ст. 225 п. 1.1). До 2027 банки не удерживали. */
 export function bankWithheld(year: number, paidByBank: number, limit: number): number {
   if (!isAgentYear(year)) return 0;
   const base = Math.max(0, paidByBank - limit);
-  return year === AGENT_REGIME_FROM ? (base * FLAT_RATE) / 100 : ndfl(base);
+  return (base * FLAT_RATE) / 100;
 }
 
 /** С этого дохода начинается вторая ступень. */
@@ -105,4 +105,20 @@ export function otherIncomeOf(params: CalcParams): number {
 export function isPlatformTaxed(asset: Asset, instrument: FinancialInstrument, year: number): boolean {
   if (asset.taxWithheldByBank) return true;
   return isAgentYear(year) && (instrument.typeId === 'bond' || instrument.typeId === 'dfa');
+}
+
+// Учитывается вся история внутри года, включая ставку на его начало.
+export function exemptDeposit(asset: Asset, instrument: FinancialInstrument, year: number): boolean {
+  if (asset.currency !== 'RUB' || !['deposit', 'savings'].includes(instrument.typeId) ||
+      (asset.rateCapAmount && (asset.rateAboveCap ?? 0) > 1)) return false;
+  const start = year + '-01-01';
+  const end = [asset.endDate, asset.closedDate, year + '-12-31'].filter((d): d is string => !!d).sort()[0];
+  const history = [...(asset.rateAdjustments ?? [])].sort((a, b) => a.date.localeCompare(b.date));
+  let rate = asset.rate;
+  for (const point of history) {
+    if (point.date > end) break;
+    if (point.date > start && rate > 1) return false;
+    rate = point.rate;
+  }
+  return rate <= 1;
 }

@@ -573,7 +573,14 @@ export default function AssetFormScreen() {
       payouts: editing?.payouts,
       payoutsSince: editing ? payoutsSinceAfterEdit(editing, openDate) : undefined,
       closedDate: editing?.closedDate,
+      closedPayout: editing?.closedPayout,
+      closeWalletId: editing?.closeWalletId,
     };
+
+    if (editing && editing.currency !== currency && (editing.closeWalletId || editing.payouts?.length)) {
+      appAlert('Валюта зафиксирована', 'У актива есть выплаты в исходной валюте.');
+      return;
+    }
 
     // Нельзя сохранить актив 1в1 как уже существующий (тот же продукт, сумма,
     // ставка) — типично при дублировании без правок. Даты НЕ сравниваем: у
@@ -938,6 +945,15 @@ export default function AssetFormScreen() {
                           </Pressable>
                         );
                       })}
+                      {!editing && !duplicateSource && (
+                        <Pressable style={styles.typeChip} accessibilityRole="button"
+                          onPress={() => router.replace({ pathname: '/catalog/instrument', params: {
+                            type: 'iis', orgId: chosenOrg?.id, initialName: productName.trim() || platform.name,
+                          } })}>
+                          <MaterialCommunityIcons name="briefcase-outline" size={16} color={tokens.category.iis} />
+                          <Text style={[styles.typeChipText, { color: tokens.category.iis }]}>ИИС-3</Text>
+                        </Pressable>
+                      )}
                     </ScrollView>
                   </View>
                   <Text style={styles.typeHint}>

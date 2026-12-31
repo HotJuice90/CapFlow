@@ -1,4 +1,4 @@
-import { moscowDay } from '@/rates/meetingCalendar';
+import { mergeMeetings, moscowDay } from '@/rates/meetingCalendar';
 
 /**
  * График заседаний Совета директоров Банка России по ключевой ставке
@@ -6,10 +6,8 @@ import { moscowDay } from '@/rates/meetingCalendar';
  * тогда в истории ставки такого заседания не видно вовсе — а человеку важно,
  * что ЦБ собирался и ставку СОХРАНИЛ, а не что «данные с июля».
  *
- * На экране график НЕ показывается: список изменений ставки и так всё говорит,
- * дословно цитировать ЦБ ни к чему. Работа у него другая — подсказывать, КОГДА
- * вообще имеет смысл спрашивать ЦБ о ставке (см. shouldSyncKeyRate): меняется
- * она только по итогам заседания, между ними опрос сервера — трафик впустую.
+ * График будущих заседаний отображается отдельно от истории ставки и подсказывает,
+ * когда имеет смысл спрашивать ЦБ о ставке (см. shouldSyncKeyRate).
  *
  * Встроенный резерв для первого запуска без сети. Полные годы с сайта ЦБ
  * заменяют соответствующие годы этого списка (см. syncMeetings).
@@ -53,6 +51,22 @@ export function nextMeeting(now: Date = new Date(), meetings = KEY_RATE_MEETINGS
     if (d > today && (!best || d < best)) best = d;
   }
   return best;
+}
+
+/** Расписание для экрана: используем кеш целых лет поверх встроенного резерва.
+ * Сегодняшнее заседание предстоящее до публикации решения в 13:30 по Москве. */
+export function upcomingMeetings(now = new Date(), cached: string[] = []): string[] {
+  return mergeMeetings(KEY_RATE_MEETINGS, cached).filter(date => new Date(date + 'T13:30:00+03:00') > now);
+}
+
+/** Последнее заседание для экрана. В день заседания до времени публикации
+ * решения показываем предыдущее; дату изменения ставки не переносим. */
+export function latestDisplayedMeeting(now = new Date(), cached: string[] = []): string | undefined {
+  const meetings = mergeMeetings(KEY_RATE_MEETINGS, cached);
+  const recent = lastMeeting(now, meetings);
+  if (!recent) return undefined;
+  if (new Date(recent + 'T13:30:00+03:00') <= now) return recent;
+  return meetings.filter(date => date < recent).pop();
 }
 
 /** Запасной интервал сверки — на случай, если график заседаний устарел. */

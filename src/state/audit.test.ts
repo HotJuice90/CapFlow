@@ -101,7 +101,8 @@ describe('вклад: «придёт» и «за весь срок»', () => {
   test('видит пополнение и смену ставки', () => {
     const top = outcome(deposit(), move({ ...base, endDate: END }, deposit(), '2026-06-10', 500_000));
     const value = byDays('2026-02-10', END, false, { '2026-06-10': 500_000 });
-    expect(top.atMaturity).toBeCloseTo(value, 4);
+    // В 2027 из последней выплаты банк удержит 13% превышения.
+    expect(top.atMaturity).toBeCloseTo(value - Math.max(0, value - 1_500_000 - 160_000) * 0.13, 4);
     expect(top.termIncome).toBeCloseTo(value - 1_500_000, 4);
     const rate = outcome(deposit(), { ...base, endDate: END, rateAdjustments: [{ id: 'r', date: '2026-06-10', rate: 10 }] });
     expect(rate.atMaturity).toBeCloseTo(byDays('2026-02-10', END, false, {}, { '2026-06-10': 10 }), 4);
@@ -157,7 +158,16 @@ describe('прогноз дохода за год у бессрочных', () =
   test('считает проценты на проценты', () => {
     setNow('2027-01-05');
     const data = make(savings(true), [base]);
-    const want = byDays('2026-02-10', '2028-01-01', true) - byDays('2026-02-10', '2027-01-01', true);
+    let body = byDays('2026-02-10', '2027-01-01', true);
+    let want = 0, held = 0;
+    const first = body - byDays('2026-02-10', '2026-12-31', true);
+    for (let day = 0; day < 365; day++) {
+      const gross = body * 0.16 / 365;
+      want += gross;
+      const cumulative = Math.max(0, first + want - 160_000) * 0.13;
+      body += gross - (cumulative - held);
+      held = cumulative;
+    }
     expect(analyticsSummary(data).incomePerYear).toBeCloseTo(want, 4);
     expect(historyYear(data, 2027)!.forecast!.earned).toBeCloseTo(want, 4);
   });
@@ -265,4 +275,29 @@ test('«придёт» у вклада с выплатой на карту — �
   // Площадка удержит 13% только с последней выплаты.
   expect(at(deposit({ payoutPeriod: 'monthly' }), { taxWithheldByBank: true }).atMaturity)
     .toBeCloseTo(1_000_000 + day * 21 * 0.87, 4);
+});
+
+test('31 января → 28 февраля по договорному месяцу, actual/365, без правки фактов', () => {
+  const i = deposit({ capitalization: 'capitalize', payoutPeriod: 'monthly' });
+  const a = { ...base, openDate: '2026-01-31', payoutsSince: '2026-01-31', amount: 3_000_000, endDate: '2026-05-31' };
+  const before = JSON.stringify(a);
+  expect(payoutBoundaryDates(a, i, '2026-03-31')).toEqual(['2026-02-28', '2026-03-31']);
+  const daily = 0.16 / 365;
+  expect(a.amount * (1 + 29 * daily)).toBeCloseTo(3_038_136.99, 2);
+  const value = calculate(a, i, params, '2026-03-01').balanceNow;
+  expect(value).toBeCloseTo(a.amount * (1 + 28 * daily) * (1 + daily), 6);
+  expect(value).toBeCloseTo(3_038_153.13, 2);
+  expect(JSON.stringify(a)).toBe(before);
+});
+
+
+test('подтверждённое начисление 2026 и остаток переживают миграцию без пересчёта фактов', () => {
+  const a: Asset = { ...base, openDate: '2026-01-31', payoutsSince: '2026-01-31',
+    payouts: [{ id: 'old', date: '2026-02-01', action: 'wallet', amount: 421.19 }],
+    balanceAdjustments: [{ id: 'fact', date: '2026-03-01', amount: 1_001_337, kind: 'body' }] };
+  const data = make(savings(false), [a]);
+  const copy = migrate(JSON.parse(JSON.stringify(data)));
+  expect(copy.assets[0].payouts).toEqual(a.payouts);
+  expect(copy.assets[0].balanceAdjustments).toEqual(a.balanceAdjustments);
+  expect(copy.freeCapitalEntries).toHaveLength(0);
 });

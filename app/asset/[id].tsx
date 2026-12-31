@@ -1,5 +1,7 @@
+import { NumberField } from '@/components/form/fields';
+import { taxContextFor } from '@/state/taxYear';
 import React, { useMemo, useRef, useState } from 'react';
-import { Dimensions, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Dimensions, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { TYPE_LABEL, PAYOUT_LABEL } from '@/domain/labels';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { openedSide } from '@/lib/swipe';
@@ -52,7 +54,7 @@ export default function AssetScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { data, setAssetStatus, deleteAsset, updateAsset, addFreeCapitalEntry } = useData();
+  const { data, setAssetStatus, deleteAsset, updateAsset } = useData();
 
   const view = useMemo(
     () => findAssetView(data, id),
@@ -103,6 +105,7 @@ export default function AssetScreen() {
         : baseTimeline,
     [isClosed, closedIso, outcome, baseTimeline],
   );
+  const [closing, setClosing] = useState<{ date: string; amount?: number }>();
   const [historyExpanded, setHistoryExpanded] = useState(false);
 
   const onDuplicate = () => {
@@ -140,31 +143,15 @@ export default function AssetScreen() {
   const askReturnToFree = async (closeIso: string) => {
     if (!id || !view) return;
     // Та же арифметика, что покажет потом «Итог» закрытого актива.
-    const atClose = { ...view, derived: calculate(view.asset, view.instrument, data.params, closeIso, 0) };
+    const atClose = { ...view, derived: calculate(view.asset, view.instrument, data.params, closeIso, 0, taxContextFor(data, view.asset, new Date(closeIso + 'T12:00:00'))) };
     const payout = assetOutcome(atClose, data, closeIso).payout;
-    const finish = async (toFree: boolean) => {
-      await setAssetStatus(id, 'closed', closeIso, payout);
-      if (toFree && payout > 0) {
-        await addFreeCapitalEntry({
-          id: uid('fce-'),
-          date: closeIso,
-          amount: payout,
-          currency: view.asset.currency,
-          comment: `Закрытие: ${view.asset.title || view.instrument.name}`,
-          createdAt: new Date().toISOString(),
-        });
-      }
-      router.back();
-    };
-    if (payout <= 0) { await finish(false); return; }
-    appAlert(
-      'Вернуть деньги в свободные?',
-      `${formatMoney(payout, { currency: view.asset.currency })} запишем в свободные деньги, дата — ${formatDateShort(closeIso)}. Если вы сразу переложили их в другой актив, выберите «Не возвращать» и добавьте этот актив отдельно.`,
-      [
-        { text: 'Не возвращать', onPress: () => { void finish(false); } },
-        { text: 'Вернуть', onPress: () => { void finish(true); } },
-      ],
-    );
+    setClosing({ date: closeIso, amount: Math.round(payout * 100) / 100 });
+  };
+  const finishClose = async (toFree: boolean) => {
+    if (!id || !closing || closing.amount === undefined || !Number.isFinite(closing.amount) || closing.amount < 0) return;
+    await setAssetStatus(id, 'closed', closing.date, closing.amount, toFree);
+    setClosing(undefined);
+    router.back();
   };
   // «Закрыть» и «В архив» раньше были двумя кнопками, но для человека это
   // одно действие: всё закрытое и так уходит в архив. Остался один путь.
@@ -179,7 +166,7 @@ export default function AssetScreen() {
     if (!id) return;
     appAlert(
       'Вернуть актив в работу?',
-      'Он снова будет учитываться в капитале. Если при закрытии деньги ушли в свободные, удалите ту запись вручную, иначе они посчитаются дважды.',
+      'Связанное зачисление при закрытии отменится. Старые записи без связи проверьте вручную.',
       [
         { text: 'Отмена', style: 'cancel' },
         { text: 'Вернуть', onPress: async () => { await setAssetStatus(id, 'active'); successBuzz(); } },
@@ -314,6 +301,19 @@ export default function AssetScreen() {
 
   return (
     <ScreenBackground>
+      {closing && <Modal transparent visible onRequestClose={() => setClosing(undefined)}>
+        <View style={{ flex: 1, justifyContent: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.35)' }}>
+          <View style={{ backgroundColor: tokens.surface.white, borderRadius: 20, padding: 20, gap: 16 }}>
+            <Text style={{ color: tokens.text.primary }}>Закрытие · {formatDateShort(closing.date)}</Text>
+            <NumberField label={'Фактически получено после удержаний, ' + cur} value={closing.amount}
+              onChange={amount => setClosing({ ...closing, amount })} grouped />
+            <Text>Проверьте сумму по выписке. Если деньги уже учтены, выберите закрытие без зачисления.</Text>
+            <Pressable onPress={() => void finishClose(true)}><Text style={{ fontWeight: '700' }}>Зачислить в свободные деньги</Text></Pressable>
+            <Pressable onPress={() => void finishClose(false)}><Text>Закрыть без зачисления</Text></Pressable>
+            <Pressable onPress={() => setClosing(undefined)}><Text>Отмена</Text></Pressable>
+          </View>
+        </View>
+      </Modal>}
       <ScrollView
         contentContainerStyle={{
           paddingTop: insets.top + tokens.spacing.xl,

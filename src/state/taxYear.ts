@@ -1,3 +1,5 @@
+import { exemptDeposit } from '@/calc/ndfl';
+import { accrualSeries, type CapPlan } from '@/calc/engine';
 import type { Asset, CurrencyCode, FinancialInstrument, Organization, TaxYearRecord } from '@/domain/types';
 import {
   addDays, AGENT_REGIME_FROM, bankWithheld, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, interestTax, isAgentYear, isPlatformTaxed,
@@ -30,7 +32,8 @@ export interface TaxPoint {
   limit: number;
   /** Облагаемая часть: max(0, paid − limit). */
   base: number;
-  /** Итоговый налог, как его посчитает ФНС. */
+  /** Итог по портфелю за вычетом удержания площадок. Полный налог = tax + platform.tax. */
+  carry?: number;
   tax: number;
   /** Из него удержали банки. */
   withheld: number;
@@ -111,7 +114,11 @@ export function taxFreeLimitOf(data: AppData, year: number, now: Date = new Date
 
 function otherIncomeIn(data: AppData, year: number, now: Date): number {
   if (!isAgentYear(year)) return 0;
-  return frozenRecord(data, year, now)?.frozen?.otherIncome ?? otherIncomeOf(data.params);
+  const frozen = frozenRecord(data, year, now)?.frozen?.otherIncome;
+  if (frozen !== undefined) return frozen;
+  const input = data.params.otherIncome;
+  return input?.year !== undefined && input.year !== year
+    ? otherIncomeOf({ ...data.params, otherIncome: undefined }) : otherIncomeOf(data.params);
 }
 
 /** Ставка для плоской оценки налога с одной выплаты, %. */
@@ -135,6 +142,7 @@ export function payoutTax(
   data: AppData, asset: Asset, instrument: FinancialInstrument, date: string, amount: number, now: Date = new Date(),
 ): number {
   const year = parseInt(date.slice(0, 4), 10);
+  if (!isPlatformTaxed(asset, instrument, year) && exemptDeposit(asset, instrument, year)) return 0;
   if (!isAgentYear(year) || isPlatformTaxed(asset, instrument, year)) {
     return (amount * flatTaxRate(data, asset, instrument, year)) / 100;
   }
@@ -148,6 +156,46 @@ export function payoutTax(
  * Лимиты и ставки по годам для calculate. С 2027 года лимит рублёвый, а движок
  * считает в валюте актива, поэтому и лимит, и занятое другими активами переводим.
  */
+// До пересечения лимита валовой ряд банка не зависит от удержания.
+// После пересечения облагается весь следующий процент. Поэтому достаточно
+// одной границы на банк и год, без рекурсивного обращения к taxCurve.
+const capCache = new WeakMap<AppData, Map<string, CapPlan>>();
+export function capPlan(data: AppData, asset: Asset, through: number, now = new Date()): CapPlan | undefined {
+  if (through < AGENT_REGIME_FROM) return undefined;
+  const instrument = data.instruments.find(i => i.id === asset.instrumentId);
+  if (!instrument || ((asset.capitalization ?? instrument.capitalization) !== 'capitalize' && instrument.behavior !== 'perpetual') ||
+      isPlatformTaxed(asset, instrument, through)) return undefined;
+  let cache = capCache.get(data);
+  if (!cache) capCache.set(data, cache = new Map());
+  const key = JSON.stringify([instrument.organizationId, through, now.getFullYear()]);
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const plan: CapPlan = {};
+  const own = buildHistoryItems(data, now).items.filter(it => it.instrument.organizationId === instrument.organizationId);
+  for (let year = AGENT_REGIME_FROM; year <= through; year++) {
+    const start = year + '-01-01';
+    const end = (year + 1) + '-01-01';
+    const entries = own.filter(it => it.asset.openDate < end && (!it.closedAt || it.closedAt >= parseLocal(start)) &&
+      !isPlatformTaxed(it.asset, it.instrument, year) && !exemptDeposit(it.asset, it.instrument, year));
+    if (!entries.length) continue;
+    const limit = taxFreeLimitOf(data, year, now) * effectiveRate(data, data.settings.defaultCurrency);
+    // На пробном проходе текущий год без удержаний, прошлые уже рассчитаны.
+    plan[year] = { day: end, fraction: 0 };
+    const dates = [start];
+    for (let d = start; d < end; ) { d = addDays(d, 1); dates.push(d); }
+    const totals = dates.map(() => 0);
+    for (const e of entries) {
+      const paid = paidIncomeSeries(e.asset, e.instrument, dates, e.closedAt ?? undefined, plan);
+      const rate = effectiveRate(data, e.asset.currency);
+      for (let k = 1; k < dates.length; k++) totals[k] += Math.max(0, paid[k] - paid[0]) * rate;
+    }
+    const k = totals.findIndex(value => value > limit);
+    if (k > 0) plan[year] = { day: dates[k - 1], fraction: (totals[k] - limit) / (totals[k] - totals[k - 1]) };
+  }
+  cache.set(key, plan);
+  return plan;
+}
+
 export function taxContextFor(
   data: AppData,
   asset: Asset,
@@ -173,7 +221,7 @@ export function taxContextFor(
       limitForYear[y] = taxFreeLimitOf(data, y, now) * baseToAsset;
     }
   }
-  return { limitUsedByYear: used, limitForYear, rateForYear, estimatedYears };
+  return { capPlan: capPlan(data, asset, to, now), limitUsedByYear: used, limitForYear, rateForYear, estimatedYears };
 }
 
 /**
@@ -191,60 +239,110 @@ export function taxCurve(source: AppData, year: number, edges: (string | Date)[]
   const otherIncome = otherIncomeIn(data, year, now);
   const oldRate = data.params.taxRate / 100;
 
-  const lines = buildHistoryItems(data, now).items
+  const items = buildHistoryItems(data, now).items;
+  // Поддерживаем однозначный случай одного длинного вклада без конкурирующих
+  // процентных доходов. Не распределяем один перенос сразу на несколько договоров.
+  const banks = items.filter(it => !isPlatformTaxed(it.asset, it.instrument, year));
+  const carryFor = (asset: Asset, instrument: FinancialInstrument) => {
+    const end = asset.endDate;
+    if (!agent || !end || !end.startsWith(year + '-') || asset.currency !== 'RUB' ||
+        instrument.typeId !== 'deposit' || (asset.payoutPeriod ?? instrument.payoutPeriod ?? 'end') !== 'end' ||
+        (asset.capitalization ?? instrument.capitalization) === 'capitalize' ||
+        (asset.closedDate && asset.closedDate !== end) || banks.some(it => it.asset.id !== asset.id &&
+          it.openDate < yearStart && (!it.closedAt || it.closedAt >= parseLocal(asset.openDate)))) return 0;
+    const cutoff = parseLocal(asset.openDate);
+    const day = cutoff.getDate();
+    cutoff.setDate(1);
+    cutoff.setMonth(cutoff.getMonth() + 15);
+    cutoff.setDate(Math.min(day, new Date(cutoff.getFullYear(), cutoff.getMonth() + 1, 0).getDate()));
+    if (parseLocal(end) <= cutoff) return 0;
+    let carry = 0;
+    for (let y = Number(asset.openDate.slice(0, 4)); y < year; y++) {
+      const [a, b] = accrualSeries(asset, instrument, [new Date(y, 0, 1), new Date(y + 1, 0, 1)]);
+      const limitRub = taxFreeLimitOf(data, y, now) / toBase;
+      carry += Math.min(Math.max(0, b.accrued - a.accrued), limitRub);
+    }
+    return carry;
+  };
+  const lines = items
     .filter((it) => it.openDate < yearEnd && !(it.closedAt && it.closedAt < yearStart))
     .map(({ asset, instrument, closedAt }) => {
-      const [start, ...paid] = paidIncomeSeries(asset, instrument, [yearStart, ...edges], closedAt ?? undefined);
+      const [start, ...paid] = paidIncomeSeries(asset, instrument, [yearStart, ...edges], closedAt ?? undefined, capPlan(data, asset, year, now));
       const rub = effectiveRate(data, asset.currency);
+      const platform = isPlatformTaxed(asset, instrument, year);
+      const exempt = !platform && exemptDeposit(asset, instrument, year);
+      const facts = (asset.payouts ?? []).filter(p => p.date.startsWith(year + '-') && p.withheld !== undefined);
+      const confirmed = edges.map(edge => {
+        const seen = facts.filter(p => parseLocal(p.date) < parseLocal(edge));
+        return {
+          gross: seen.reduce((sum, p) => sum + (p.amount ?? 0), 0) * rub,
+          tax: seen.reduce((sum, p) => sum + (p.withheld ?? 0), 0) * rub,
+        };
+      });
       return {
         id: asset.id,
         orgId: instrument.organizationId,
-        platform: isPlatformTaxed(asset, instrument, year),
-        paid: paid.map((p) => Math.max(0, p - start) * rub),
+        platform, confirmed, carry: exempt ? 0 : carryFor(asset, instrument),
+        paid: paid.map((p) => exempt ? 0 : Math.max(0, p - start) * rub),
       };
     });
 
   return edges.map((_, k) => {
     let paid = 0;
     let platformIncome = 0;
+    let retained = 0;
+    const platformRate = agent ? FLAT_RATE / 100 : oldRate;
+    let carry = 0;
+    const confirmedByOrg = new Map<string, { gross: number; tax: number }>();
     const paidByOrg = new Map<string, number>();
     for (const line of lines) {
       if (line.platform) {
         platformIncome += line.paid[k];
+        const fact = line.confirmed[k];
+        retained += fact.tax + Math.max(0, line.paid[k] - fact.gross) * platformRate;
         continue;
       }
       paid += line.paid[k];
+      if (line.paid[k] > 0) carry += line.carry;
+      const c = confirmedByOrg.get(line.orgId) ?? { gross: 0, tax: 0 };
+      c.gross += line.confirmed[k].gross;
+      c.tax += line.confirmed[k].tax;
+      confirmedByOrg.set(line.orgId, c);
       paidByOrg.set(line.orgId, (paidByOrg.get(line.orgId) ?? 0) + line.paid[k]);
     }
 
     let tax: number;
-    if (agent) tax = interestTax(paid, limit, otherIncome);
+    const taxable = Math.max(0, paid - limit - carry);
+
+    const bankTax = interestTax(taxable, 0, otherIncome);
+    if (agent) tax = interestTax(taxable + platformIncome, 0, otherIncome) - retained;
     else tax = DEPOSIT_TAX_EXEMPT_YEARS.has(year) ? 0 : Math.max(0, paid - limit) * oldRate;
 
     let withheld = 0;
     const byOrg: TaxPoint['byOrg'] = new Map();
     for (const [orgId, sum] of paidByOrg) {
-      const own = bankWithheld(year, sum, limit);
+      const c = confirmedByOrg.get(orgId)!;
+      const own = c.tax + Math.max(0, bankWithheld(year, sum, limit) - bankWithheld(year, c.gross, limit));
       withheld += own;
       byOrg.set(orgId, { paid: sum * toBase, withheld: own * toBase });
     }
     // max — только от погрешности плавающей точки.
     const toPay = Math.max(0, tax - withheld);
-    const platformRate = agent ? FLAT_RATE / 100 : oldRate;
+    const platformDue = agent ? Math.min(toPay, Math.max(0, tax - bankTax)) : 0;
 
     // Удержание банка и доплату делим между активами по доле в выплатах.
     const byAsset: TaxPoint['byAsset'] = new Map();
     for (const line of lines) {
       const own = line.paid[k];
       if (line.platform) {
-        byAsset.set(line.id, { paid: own * toBase, withheld: own * platformRate * toBase, toPay: 0, platform: true });
+        byAsset.set(line.id, { paid: own * toBase, withheld: (line.confirmed[k].tax + Math.max(0, own - line.confirmed[k].gross) * platformRate) * toBase, toPay: platformIncome ? own / platformIncome * platformDue * toBase : 0, platform: true });
         continue;
       }
       const orgPaid = paidByOrg.get(line.orgId)!;
       byAsset.set(line.id, {
         paid: own * toBase,
         withheld: orgPaid > 0 ? (own / orgPaid) * byOrg.get(line.orgId)!.withheld : 0,
-        toPay: paid > 0 ? (own / paid) * toPay * toBase : 0,
+        toPay: paid > 0 ? (own / paid) * (toPay - platformDue) * toBase : 0,
         platform: false,
       });
     }
@@ -252,11 +350,12 @@ export function taxCurve(source: AppData, year: number, edges: (string | Date)[]
     return {
       paid: paid * toBase,
       limit: limit * toBase,
-      base: Math.max(0, paid - limit) * toBase,
+      base: taxable * toBase,
+      carry: carry * toBase,
       tax: tax * toBase,
       withheld: withheld * toBase,
       toPay: toPay * toBase,
-      platform: { income: platformIncome * toBase, tax: platformIncome * platformRate * toBase },
+      platform: { income: platformIncome * toBase, tax: retained * toBase },
       byOrg,
       byAsset,
     };
@@ -279,7 +378,7 @@ export function taxYear(data: AppData, year: number, now: Date = new Date()): Ta
   const [fact, full] = taxCurve(data, year, [factEdge, yearEnd], now);
   const agent = isAgentYear(year);
   const otherIncome = otherIncomeIn(data, year, now);
-  const baseRub = full.base * effectiveRate(dataForYear(data, year, now), data.settings.defaultCurrency);
+  const baseRub = (full.base + full.platform.income) * effectiveRate(dataForYear(data, year, now), data.settings.defaultCurrency);
   const built: TaxYear = {
     year,
     agent,

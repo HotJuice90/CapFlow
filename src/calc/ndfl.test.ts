@@ -43,8 +43,8 @@ describe('налог на проценты и удержание банка, 202
     expect(banks.reduce((a, b) => a + bankWithheld(2027, b, LIMIT), 0)).toBeCloseTo(withheld, 6);
   });
 
-  test('с 2028 банк удерживает по шкале, до 2027 не удерживает', () => {
-    expect(bankWithheld(2028, 3_000_000, LIMIT)).toBeCloseTo(ndfl(2_840_000), 6);
+  test('с 2028 банк по-прежнему удерживает 13%, до 2027 не удерживает', () => {
+    expect(bankWithheld(2028, 3_000_000, LIMIT)).toBeCloseTo(369_200, 6);
     expect(bankWithheld(2026, 3_000_000, LIMIT)).toBe(0);
   });
 

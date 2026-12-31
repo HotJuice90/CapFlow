@@ -1,4 +1,5 @@
 export interface IisMovement {
+  walletId?: string;
   date: string;
   amount: number; // ₽, снятия со знаком минус
 }
@@ -9,6 +10,7 @@ export interface RefundInputs {
 }
 
 export interface IisAccount {
+  organizationId?: string;
   deductions?: Record<string, RefundInputs>;
   name: string;
   opened: string;
@@ -29,6 +31,7 @@ export function validDay(day: unknown): day is string {
 export function validIis(value: unknown): value is IisAccount {
   if (!value || typeof value !== 'object') return false;
   const a = value as IisAccount;
+  if (a.organizationId !== undefined && typeof a.organizationId !== 'string') return false;
   const validEntry = (e: IisMovement) => e && validDay(e.date) && e.date >= a.opened &&
     Number.isFinite(e.amount) && Math.abs(e.amount) <= Number.MAX_SAFE_INTEGER / 100;
   if (a.deductions !== undefined) {
@@ -40,9 +43,10 @@ export function validIis(value: unknown): value is IisAccount {
     }
   }
   return typeof a.name === 'string' && !!a.name.trim() && validDay(a.opened) && a.opened >= '2024-01-01' &&
-    Array.isArray(a.movements) && a.movements.every(e => validEntry(e) && e.amount !== 0) &&
+    Array.isArray(a.movements) && a.movements.every(e => validEntry(e) && e.amount !== 0 &&
+      (e.walletId === undefined || (typeof e.walletId === 'string' && e.walletId.startsWith('iis-in-') && e.amount > 0))) &&
     Array.isArray(a.valuations) && a.valuations.length > 0 &&
-    a.valuations.every((e, i) => validEntry(e) && e.amount >= 0 && (!i || e.date > a.valuations[i - 1].date));
+    a.valuations.every((e, i) => validEntry(e) && e.walletId === undefined && e.amount >= 0 && (!i || e.date > a.valuations[i - 1].date));
 }
 
 export function iisResult(a: IisAccount, year: number) {
@@ -61,6 +65,7 @@ export function iisResult(a: IisAccount, year: number) {
   }
   const value = a.valuations[a.valuations.length - 1].amount;
   const profit = Math.round((value + withdrawn - paid) * 100) / 100;
-  return { value, paid, withdrawn, profit, percent: paid ? profit / paid * 100 : null,
+  const stale = a.movements.some(m => m.date > a.valuations[a.valuations.length - 1].date);
+  return { stale, value, paid, withdrawn, profit, percent: paid ? profit / paid * 100 : null,
     annual, base: Math.min(annual, 400_000), minimumDate: end.toISOString().slice(0, 10) };
 }

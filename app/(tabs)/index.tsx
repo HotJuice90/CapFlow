@@ -697,7 +697,7 @@ export default function HomeScreen() {
                 <Text style={styles.sortText}>{sort.label}</Text>
               </Pressable>
             </View>
-            <IisCard />
+            {data.iis && <IisCard />}
             {/* Каждый актив — независимая карточка, а не строка в общей: так у
                 него есть свои границы и воздух вокруг, и список перестаёт
                 читаться однородной плитой. */}
@@ -922,7 +922,7 @@ export default function HomeScreen() {
           </>
         ) : (
           <>
-            <IisCard />
+            {data.iis && <IisCard />}
             {!data.iis && <EmptyAssets />}
           </>
         )}

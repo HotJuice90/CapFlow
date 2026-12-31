@@ -98,7 +98,7 @@ function RefundYear({ account, year }: { account: IisAccount; year: number }) {
       </View>}
       {mode === 'inputs' && <>
         <NumberField label={'Основная налоговая база за ' + year + ' год'} grouped suffix="₽"
-          hint="До вычета по ИИС. Укажите 0, если облагаемого дохода нет. Оставьте пустым для автоматической оценки."
+          hint="После других вычетов, до вычета по ИИС. Укажите 0, если облагаемого дохода нет. Оставьте пустым для автоматической оценки."
           value={income} onChange={setIncome} />
         <NumberField label="Вычеты по другим долгосрочным сбережениям" grouped suffix="₽"
           hint="Уже использованная часть общего лимита за этот год" value={used} onChange={setUsed} />

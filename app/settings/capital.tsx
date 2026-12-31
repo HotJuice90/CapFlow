@@ -1,3 +1,4 @@
+import { linked } from '@/state/cash';
 import React, { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -187,6 +188,7 @@ export default function CapitalScreen() {
 function EntryRow({ entry, onDelete }: { entry: FreeCapitalEntry; onDelete: (id: string) => void }) {
   const router = useRouter();
   const swipeRef = useRef<SwipeableMethods>(null);
+  const { data } = useData();
   const isUp = entry.amount >= 0;
 
   const row = (
@@ -204,6 +206,9 @@ function EntryRow({ entry, onDelete }: { entry: FreeCapitalEntry; onDelete: (id:
     </View>
   );
 
+  if (linked(data, entry.id)) return (
+    <Pressable onPress={() => appAlert('Связанная операция', 'Измените выплату или взнос в самом активе. Для отмены закрытия восстановите актив.')}>{row}</Pressable>
+  );
   return (
     <Swipeable
       ref={swipeRef}

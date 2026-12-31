@@ -1,3 +1,4 @@
+import { validateLinks } from '@/state/cash';
 import { validCalendar } from '@/rates/meetingCalendar';
 import { validReceipts } from '@/domain/iisRefund';
 import { validIis } from '@/domain/iis';
@@ -121,5 +122,6 @@ export function migrate(data: AppData): AppData {
     };
   }
   if (!(next.schemaVersion >= SCHEMA_VERSION)) next.schemaVersion = SCHEMA_VERSION;
+  validateLinks(next);
   return next;
 }

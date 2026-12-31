@@ -1,5 +1,5 @@
 import type { Asset, AssetView, CurrencyCode, FinancialInstrument, Goal, Organization, PayoutRecord, Snapshot, TaxYearRecord } from '@/domain/types';
-import { accrualSeries, calculate, paidIncomeSeries, paidOutBeforeEnd, payoutBoundaryDates, yearSegments, AGENT_REGIME_FROM, calcAssetTax, calcTax, daysInYear, diffDays, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, isAgentYear, isPlatformTaxed, parseLocal } from '@/calc';
+import { addDays, accrualSeries, calculate, paidIncomeSeries, paidOutBeforeEnd, payoutBoundaryDates, yearSegments, AGENT_REGIME_FROM, calcAssetTax, calcTax, daysInYear, diffDays, DEPOSIT_TAX_EXEMPT_YEARS, FLAT_RATE, isAgentYear, isPlatformTaxed, parseLocal } from '@/calc';
 import type { AppData } from '@/storage/types';
 import type { KeyRatePoint } from '@/domain/keyRateHistory';
 import { tokens } from '@/theme';
@@ -7,7 +7,7 @@ import { uid } from '@/utils/id';
 import { CURRENCY_SYMBOL, pluralDays } from '@/format';
 import { maxKeyRateForYear } from '@/rates/keyRate';
 import { buildHistoryItems, closedDateFallback, convert, crossRate, effectiveRate, startOfDay, type HistoryItem } from './base';
-import { dataForYear, frozenYearParams, payoutTax, taxContextFor, taxCurve, taxFreeLimitOf, taxParamsIn, taxYear as taxYearOf, type TaxPoint } from './taxYear';
+import { capPlan, dataForYear, frozenYearParams, payoutTax, taxContextFor, taxCurve, taxFreeLimitOf, taxParamsIn, taxYear as taxYearOf, type TaxPoint } from './taxYear';
 
 export { convert, crossRate, effectiveRate } from './base';
 
@@ -1164,7 +1164,7 @@ export function payoutEventsForMonth(data: AppData, year: number, month: number,
 
     const firstAt = all.indexOf(occs[0]);
     const prevIso = firstAt > 0 ? all[firstAt - 1] : v.asset.openDate;
-    const pts = accrualSeries(v.asset, v.instrument, [prevIso, ...occs]);
+    const pts = accrualSeries(v.asset, v.instrument, [prevIso, ...occs], capPlan(data, v.asset, year, now));
     occs.forEach((date, i) => {
       const amount = Math.max(0, pts[i + 1].accrued - pts[i].accrued);
       out.push({
@@ -1216,11 +1216,13 @@ export function payoutDetails(data: AppData, assetId: string, date: string): Pay
   if (at < 0) return null;
   const periodStart = at > 0 ? all[at - 1] : v.asset.openDate;
 
-  const [a0, a1] = accrualSeries(v.asset, v.instrument, [periodStart, date]);
+  const [a0, a1] = accrualSeries(v.asset, v.instrument, [periodStart, date], capPlan(data, v.asset, Number(date.slice(0, 4))));
   const amount = Math.max(0, a1.accrued - a0.accrued);
   const record = (v.asset.payouts ?? []).find((p) => p.date === date);
   const paid = record?.amount ?? amount;
-  const tax = payoutTax(data, v.asset, v.instrument, date, paid);
+  const tax = record?.withheld ?? (record?.action === 'wallet' ? 0 :
+    !isAgentYear(Number(date.slice(0, 4))) && !v.asset.taxWithheldByBank ? 0 :
+    payoutTax(data, v.asset, v.instrument, date, paid));
   return {
     assetId,
     date,
@@ -1230,7 +1232,7 @@ export function payoutDetails(data: AppData, assetId: string, date: string): Pay
     net: paid - tax,
     currency: v.asset.currency,
     record,
-    locked: record?.action === 'wallet',
+    locked: record?.action === 'wallet' && record.withheld === undefined,
   };
 }
 
@@ -1285,16 +1287,34 @@ export function assetOutcome(view: AssetView, data: AppData, asOf: string, now: 
   const { tax, platform } = lifeTax(view, data, earned, asOfYear, now);
   const withheld = isPlatformTaxed(asset, instrument, asOfYear);
   const owedNow = Math.max(0, platform - taxPaid);
+  const capitalized = (asset.capitalization ?? instrument.capitalization) === 'capitalize';
+  const closingValue = (day: string, value: number, platformDue: number) => {
+    const year = Number(day.slice(0, 4));
+    if (capitalized && isAgentYear(year) && day === asset.endDate) return value;
+    const term = instrument.behavior === 'term';
+    const sent = term ? paidOutBeforeEnd({ ...asset, endDate: day }, instrument) : 0;
+    if (isPlatformTaxed(asset, instrument, year)) return value - sent - platformDue;
+    if (!isAgentYear(year)) return value - sent;
+    const [before, after] = paidIncomeSeries(asset, instrument, [day, addDays(day, 1)], day);
+    const gross = Math.max(0, after - before);
+    const settled = (!term || capitalized) && payoutBoundaryDates(asset, instrument, day).includes(day);
+    const adjusted = data.assets.map(a => a.id === asset.id ? { ...asset, closedDate: day, status: 'closed' as const } : a);
+    const held = settled ? 0 : payoutTax({ ...data, assets: adjusted }, asset, instrument, day, gross, now);
+    return Math.max(0, value - sent - held);
+  };
 
   const outcome: AssetOutcome = {
-    invested: derived.currentValue - earned,
+    invested: derived.invested,
     earned,
     tax,
     taxPaid,
     withheld,
     payout: asset.status !== 'active' && asset.closedPayout !== undefined
       ? asset.closedPayout
-      : Math.max(0, derived.currentValue - (withheld ? owedNow : 0)),
+      : !isAgentYear(asOfYear) && asset.status !== 'active'
+        ? Math.max(0, derived.currentValue - (withheld ? owedNow : 0))
+      : asset.endDate && asOf >= asset.endDate
+        ? derived.currentValue : closingValue(asOf, derived.currentValue, owedNow),
     days: Math.max(0, diffDays(asset.openDate, asOf)),
   };
 
@@ -1309,8 +1329,10 @@ export function assetOutcome(view: AssetView, data: AppData, asOf: string, now: 
     const lastTax = sent > 0
       ? term.platform * Math.max(0, 1 - sent / derived.incomeTotalTerm)
       : Math.max(0, term.platform - taxPaid);
-    outcome.atMaturity = (derived.maturityValue ?? asset.amount + derived.incomeTotalTerm) - sent
-      - (isPlatformTaxed(asset, instrument, endYear) ? lastTax : 0);
+    outcome.atMaturity = closingValue(asset.endDate, derived.maturityValue ?? asset.amount + derived.incomeTotalTerm, lastTax);
+    if (isAgentYear(asOfYear) && asOf >= asset.endDate && (asset.status === 'active' || asset.closedPayout === undefined)) {
+      outcome.payout = outcome.atMaturity;
+    }
   }
   return outcome;
 }
@@ -1340,7 +1362,13 @@ function lifeTax(
   const before = Math.min(Math.max(0, income), paidOld) * oldRate;
   if (isPlatformTaxed(asset, instrument, toYear)) {
     const after = (Math.max(0, income - paidOld) * FLAT_RATE) / 100;
-    return { tax: before + after, platform: (asset.taxWithheldByBank ? before : 0) + after };
+    let additional = 0;
+    for (let y = AGENT_REGIME_FROM; y <= toYear; y++) {
+      const ty = taxYearOf(data, y, now);
+      additional += (wholeTerm || closed ? ty.full : ty.fact).byAsset.get(asset.id)?.toPay ?? 0;
+    }
+    return { tax: before + after + additional * crossRate(data, data.settings.defaultCurrency, asset.currency),
+      platform: (asset.taxWithheldByBank ? before : 0) + after };
   }
   let after = 0;
   for (let y = AGENT_REGIME_FROM; y <= toYear; y++) {
@@ -1651,7 +1679,7 @@ export function monthlyIncomeForecast(data: AppData, year: number, month: number
   // calculate на каждый день месяца — тот же квадрат, что был в целях.
   const monthDays: Date[] = [];
   for (let d = 1; d <= daysInMonth; d++) monthDays.push(new Date(year, month, d));
-  const series = items.map(({ asset, instrument }) => accrualSeries(asset, instrument, monthDays));
+  const series = items.map(({ asset, instrument }) => accrualSeries(asset, instrument, monthDays, capPlan(data, asset, year)));
 
   for (let d = 1; d <= daysInMonth; d++) {
     const day = monthDays[d - 1];
@@ -2118,7 +2146,7 @@ export function capitalHistorySeries(data: AppData, days: HeroWindow, now: Date 
   // Как и в goalsProgress: один проход на актив вместо calculate на каждый день.
   const out = new Array<number>(dayList.length).fill(0);
   for (const { asset, instrument, openDate, closedAt } of items) {
-    const series = accrualSeries(asset, instrument, dayList);
+    const series = accrualSeries(asset, instrument, dayList, capPlan(data, asset, now.getFullYear(), now));
     for (let k = 0; k < dayList.length; k++) {
       const day = dayList[k];
       if (openDate > day) continue;
@@ -2369,7 +2397,7 @@ export function incomeRunRateSeries(data: AppData, days = 30, now: Date = new Da
     if (a.status !== 'active') continue;
     const instrument = instrById.get(a.instrumentId);
     if (!instrument) continue;
-    const points = accrualSeries(a, instrument, dayList);
+    const points = accrualSeries(a, instrument, dayList, capPlan(data, a, now.getFullYear(), now));
     for (let k = 0; k < dayList.length; k++) {
       const day = dayList[k];
       // Те же границы, что и раньше: до открытия и после окончания актив в

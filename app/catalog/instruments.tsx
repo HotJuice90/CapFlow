@@ -17,7 +17,7 @@ import { plural } from '@/format';
 import { tokens, font, hexToRgba } from '@/theme';
 import { boxShadow } from '@/theme/shadow';
 
-type TabFilter = 'all' | InstrumentTypeId;
+type TabFilter = 'all' | InstrumentTypeId | 'iis';
 
 const TABS: { id: TabFilter; label: string }[] = [
   { id: 'all', label: 'Все' },
@@ -25,6 +25,7 @@ const TABS: { id: TabFilter; label: string }[] = [
   { id: 'savings', label: 'Счета' },
   { id: 'bond', label: 'Облигации' },
   { id: 'dfa', label: 'ЦФА' },
+  { id: 'iis', label: 'ИИС-3' },
 ];
 
 export const TYPE_ICON: Record<InstrumentTypeId, keyof typeof MaterialCommunityIcons.glyphMap> = {
@@ -49,7 +50,8 @@ function instrumentSubtitle(it: FinancialInstrument): string | undefined {
   return cap ?? payout ?? undefined;
 }
 
-const EMPTY_HINT: Record<InstrumentTypeId, string> = {
+const EMPTY_HINT: Record<InstrumentTypeId | 'iis', string> = {
+  iis: 'Добавьте ИИС-3 кнопкой «+» сверху.',
   deposit: 'Добавьте вклад: банк, проценты и период выплаты.',
   savings: 'Добавьте накопительный счёт: банк, проценты и период выплаты.',
   bond: 'Добавьте облигацию с фиксированным купоном — ОФЗ или корпоративную.',
@@ -59,6 +61,7 @@ const EMPTY_HINT: Record<InstrumentTypeId, string> = {
 interface OrgGroup {
   org: Organization;
   items: FinancialInstrument[];
+  iisName?: string;
 }
 
 export default function InstrumentsScreen() {
@@ -78,8 +81,16 @@ export default function InstrumentsScreen() {
       g.items.push(it);
       map.set(org.id, g);
     }
+    if (data.iis && (activeTab === 'all' || activeTab === 'iis')) {
+      const org = orgById.get(data.iis.organizationId ?? '');
+      if (org) {
+        const group: OrgGroup = map.get(org.id) ?? { org, items: [] };
+        group.iisName = data.iis.name;
+        map.set(org.id, group);
+      }
+    }
     return [...map.values()].sort((a, b) => a.org.name.localeCompare(b.org.name));
-  }, [data.organizations, data.instruments, activeTab]);
+  }, [data.organizations, data.instruments, data.iis, activeTab]);
 
   const handleDelete = (it: FinancialInstrument) => {
     const count = data.assets.filter((a) => a.instrumentId === it.id).length;
@@ -134,7 +145,7 @@ export default function InstrumentsScreen() {
                   label={tab.label}
                   icon={(
                     <MaterialCommunityIcons
-                      name={tab.id === 'all' ? 'view-grid-outline' : TYPE_ICON[tab.id]}
+                      name={tab.id === 'all' ? 'view-grid-outline' : tab.id === 'iis' ? 'briefcase-outline' : TYPE_ICON[tab.id]}
                       size={16}
                       color={active ? tokens.text.inverse : tab.id === 'all' ? tokens.accent.base : tokens.category[tab.id]}
                     />
@@ -152,7 +163,7 @@ export default function InstrumentsScreen() {
           </ScrollView>
         </View>
 
-        {groups.length === 0 ? (
+        {groups.length === 0 && !(data.iis && (activeTab === 'iis' || activeTab === 'all')) ? (
           <View style={styles.empty}>
             <MaterialIcons name="layers" size={32} color={tokens.text.tertiary} />
             <Text style={styles.emptyTitle}>{activeTab === 'all' ? 'Нет инструментов' : 'Нет инструментов этого типа'}</Text>
@@ -175,9 +186,10 @@ export default function InstrumentsScreen() {
                   />
                   <Text style={styles.groupName}>{g.org.name}</Text>
                 </View>
-                <Text style={styles.groupCount}>{g.items.length} {plural(g.items.length, ['инструмент', 'инструмента', 'инструментов'])}</Text>
+                <Text style={styles.groupCount}>{g.items.length + Number(!!g.iisName)} {plural(g.items.length + Number(!!g.iisName), ['инструмент', 'инструмента', 'инструментов'])}</Text>
               </View>
               <View style={styles.list}>
+                {g.iisName && <IisRow name={g.iisName} />}
                 {g.items.map((it) => (
                   <InstrumentRow
                     key={it.id}
@@ -191,8 +203,27 @@ export default function InstrumentsScreen() {
             </View>
           ))
         )}
+        {data.iis && (activeTab === 'iis' || activeTab === 'all') && !groups.some(g => g.iisName) && (
+          <View style={styles.list}><IisRow name={data.iis.name} /></View>
+        )}
       </ScrollView>
     </ScreenBackground>
+  );
+}
+
+function IisRow({ name }: { name: string }) {
+  const router = useRouter();
+  return (
+    <Pressable style={styles.row} onPress={() => router.push({ pathname: '/catalog/instrument', params: { type: 'iis' } })}>
+      <View style={[styles.typeIcon, { backgroundColor: hexToRgba(tokens.category.iis, 0.06) }]}>
+        <MaterialCommunityIcons name="briefcase-outline" size={22} color={tokens.category.iis} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.rowName} numberOfLines={1}>{name}</Text>
+        <Text style={styles.rowSubtitle}>ИИС-3</Text>
+      </View>
+      <MaterialIcons name="chevron-right" size={22} color={tokens.accent.base} />
+    </Pressable>
   );
 }
 

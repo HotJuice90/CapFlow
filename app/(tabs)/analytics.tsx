@@ -546,10 +546,10 @@ export default function AnalyticsScreen() {
                   улетело 2 из 3 площадок, экран не перезапускался) Yoga иногда
                   не пересчитывает flex корректно на inplace-обновлении. */}
               <View
-                key={`${byOrg.groups.map((g) => g.key).join('-')}|${freeCapital > 0 ? 'free' : 'none'}`}
+                key={`${byOrg.groups.map((g) => g.key).join('-')}|${freeCapital > 0 ? 'free' : 'none'}|${iis > 0 ? 'iis' : 'none'}`}
                 style={styles.allocationBar}
               >
-                {iis > 0 && <View style={[styles.allocationSegment, { flex: Math.max(orgShare(iis), 0.01), backgroundColor: tokens.accent.base }]} />}
+                {iis > 0 && <View style={[styles.allocationSegment, { flex: Math.max(orgShare(iis), 0.01), backgroundColor: tokens.category.iis }]} />}
                 {byOrg.groups.map((g) => (
                   <View
                     key={g.key}
@@ -571,7 +571,7 @@ export default function AnalyticsScreen() {
                 ) : null}
               </View>
 
-              {iis > 0 && <Text style={styles.emptyHint}>ИИС-3 · {formatMoney(iis, { currency: cur })} · {Math.round(orgShare(iis) * 100)}%</Text>}
+              {iis > 0 && <Text style={[styles.emptyHint, { color: tokens.category.iis }]}>ИИС-3 · {formatMoney(iis, { currency: cur })} · {Math.round(orgShare(iis) * 100)}%</Text>}
               {freeCapital > 0 ? (
                 // ImageBackground сам не нажимается — оборачиваем в Pressable.
                 // Ведёт в кошелёк: увидел «можно разместить» — сразу к ленте

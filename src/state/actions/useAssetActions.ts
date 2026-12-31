@@ -1,3 +1,4 @@
+import { changeStatus, recordPayment, type Payment } from '../cash';
 import { useCallback, useMemo } from 'react';
 import type { Asset, AssetStatus, CurrencyCode, FinancialInstrument, Organization, Snapshot } from '@/domain/types';
 import { calculate, ENGINE_VERSION, keepMovements } from '@/calc';
@@ -16,20 +17,13 @@ export interface AssetActions {
   /** `closedDate` (ISO 'YYYY-MM-DD') — фактический день закрытия, а не момент
    *  нажатия кнопки: именно он определяет, до какого дня актив жил на графике.
    *  `closedPayout` — сколько вернулось при закрытии (см. Asset.closedPayout). */
-  setAssetStatus: (id: string, status: AssetStatus, closedDate?: string, closedPayout?: number) => Promise<void>;
+  setAssetStatus: (id: string, status: AssetStatus, closedDate?: string, closedPayout?: number, wallet?: boolean) => Promise<void>;
   /**
    * Решение по выплате процентов. Запись у актива и (для «в кошелёк») приход в
    * свободный капитал пишутся ОДНИМ persist: это одно движение денег, и
    * половина его в данных — хуже, чем ничего.
    */
-  recordPayout: (args: {
-    assetId: string;
-    date: string;
-    action: 'keep' | 'wallet';
-    amount: number;
-    currency: CurrencyCode;
-    comment: string;
-  }) => Promise<void>;
+  recordPayout: (args: Payment) => Promise<void>;
 }
 
 /** Актив до правки → после, с сохранением движений в нетронутых операциях (см. keepMovements). */
@@ -83,9 +77,11 @@ export function useAssetActions(persist: Persist): AssetActions {
   );
 
   const setAssetStatus = useCallback(
-    async (id: string, status: AssetStatus, closedDate?: string, closedPayout?: number) => {
+    async (id: string, status: AssetStatus, closedDate?: string, closedPayout?: number, wallet?: boolean) => {
       await persist((prev) => {
         const asset = prev.assets.find((a) => a.id === id);
+        const changed = changeStatus(prev, id, status, closedDate, closedPayout, wallet);
+        if (changed === prev) return prev;
         let snapshots = prev.snapshots;
         // фиксируем Snapshot при закрытии/архивации активного актива (решение #8)
         if (asset && asset.status === 'active' && (status === 'closed' || status === 'archived')) {
@@ -99,63 +95,19 @@ export function useAssetActions(persist: Persist): AssetActions {
               excludeFromAnalytics: status === 'archived',
               engineVersion: ENGINE_VERSION,
               derived: calculate(asset, instr, prev.params),
-              assetSnapshot: { ...asset, status, closedDate },
+              assetSnapshot: changed.assets.find(a => a.id === id)!,
             };
             snapshots = [...prev.snapshots, snap];
           }
         }
-        return {
-          ...prev,
-          assets: prev.assets.map((a) =>
-            a.id === id
-              // Возврат в active (восстановление из архива) — дату закрытия убираем,
-              // иначе актив останется «мёртвым» на графике после восстановления.
-              ? {
-                  ...a, status,
-                  closedDate: status === 'active' ? undefined : closedDate ?? a.closedDate,
-                  closedPayout: status === 'active' ? undefined : closedPayout ?? a.closedPayout,
-                }
-              : a,
-          ),
-          snapshots,
-        };
+        return { ...changed, snapshots };
       });
     },
     [persist],
   );
 
   const recordPayout = useCallback(
-    async ({ assetId, date, action, amount, currency, comment }: {
-      assetId: string; date: string; action: 'keep' | 'wallet';
-      amount: number; currency: CurrencyCode; comment: string;
-    }) => {
-      await persist((prev) => {
-        const assets = prev.assets.map((a) => {
-          if (a.id !== assetId) return a;
-          const rest = (a.payouts ?? []).filter((p) => p.date !== date);
-          return replaceAsset(a, {
-            ...a,
-            payouts: [
-              ...rest,
-              // Сумму храним только у «в кошелёк»: это факт движения денег, он
-              // должен совпасть с записью в свободном капитале.
-              { id: uid('po-'), date, action, ...(action === 'wallet' ? { amount } : {}) },
-            ],
-          }, prev.instruments);
-        });
-        const freeCapitalEntries = action === 'wallet'
-          ? [...prev.freeCapitalEntries, {
-              id: uid('fc-'),
-              date,
-              amount,
-              currency,
-              comment,
-              createdAt: new Date().toISOString(),
-            }]
-          : prev.freeCapitalEntries;
-        return { ...prev, assets, freeCapitalEntries };
-      });
-    },
+    (payment: Payment) => persist(prev => recordPayment(prev, payment)),
     [persist],
   );
 

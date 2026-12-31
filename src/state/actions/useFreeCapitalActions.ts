@@ -1,3 +1,4 @@
+import { linked } from '../cash';
 import { useCallback, useMemo } from 'react';
 import type { FreeCapitalEntry } from '@/domain/types';
 import type { Persist } from './persist';
@@ -18,7 +19,7 @@ export function useFreeCapitalActions(persist: Persist): FreeCapitalActions {
 
   const updateFreeCapitalEntry = useCallback(
     async (entry: FreeCapitalEntry) => {
-      await persist((prev) => ({
+      await persist((prev) => linked(prev, entry.id) ? prev : ({
         ...prev,
         freeCapitalEntries: prev.freeCapitalEntries.map((e) => (e.id === entry.id ? entry : e)),
       }));
@@ -28,7 +29,7 @@ export function useFreeCapitalActions(persist: Persist): FreeCapitalActions {
 
   const deleteFreeCapitalEntry = useCallback(
     async (id: string) => {
-      await persist((prev) => ({ ...prev, freeCapitalEntries: prev.freeCapitalEntries.filter((e) => e.id !== id) }));
+      await persist((prev) => linked(prev, id) ? prev : ({ ...prev, freeCapitalEntries: prev.freeCapitalEntries.filter((e) => e.id !== id) }));
     },
     [persist],
   );
