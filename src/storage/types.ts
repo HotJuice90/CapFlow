@@ -31,6 +31,7 @@ export interface AppSettings {
 
 /** Полный слепок данных приложения. Один JSON — удобно для экспорта/импорта (решение #11). */
 export interface AppData {
+  iis?: import('@/domain/iis').IisAccount;
   schemaVersion: number;
   organizations: Organization[];
   instruments: FinancialInstrument[];
@@ -55,6 +56,7 @@ export interface AppData {
    *  Отдельно от даты последнего изменения: ставка может не меняться месяцами,
    *  и без этой отметки «действует с июня» неотличимо от «мы с июня не смотрели». */
   keyRateUpdatedAt: string | null;
+  meetingCalendar?: import('@/rates/meetingCalendar').MeetingCalendar;
   /** демо уже посеяно (чтобы не сеять повторно после удаления) */
   seededDemo: boolean;
   /** зафиксированная налоговая статистика по прошлым годам (решение — фиксируем

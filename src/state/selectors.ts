@@ -11,6 +11,11 @@ import { dataForYear, frozenYearParams, payoutTax, taxContextFor, taxCurve, taxF
 
 export { convert, crossRate, effectiveRate } from './base';
 
+export function iisCapital(data: AppData): number {
+  const values = data.iis?.valuations;
+  return values?.length ? convert(values[values.length - 1].amount, 'RUB', data) : 0;
+}
+
 const CURRENCY_COLOR: Record<string, string> = {
   RUB: '#62709C',
   USD: '#3E63DD',
@@ -2090,8 +2095,14 @@ function resolvePeriodStart(days: HeroWindow, now: Date, earliestOpen: number): 
  */
 export function capitalHistorySeries(data: AppData, days: HeroWindow, now: Date = new Date()): number[] {
   const { items, earliestOpen } = buildHistoryItems(data, now);
-  const start = resolvePeriodStart(days, now, earliestOpen);
+  const firstMark = data.iis?.valuations[0];
+  const start = resolvePeriodStart(days, now, firstMark
+    ? Math.min(earliestOpen, parseLocal(firstMark.date).getTime()) : earliestOpen);
 
+  const marks = (data.iis?.valuations ?? []).map(e => ({
+    day: parseLocal(e.date), value: convert(e.amount, 'RUB', data),
+  }));
+  let mark = -1;
   const freeEntries = data.freeCapitalEntries
     .map((e) => ({ date: parseLocal(e.date), amount: convert(e.amount, e.currency, data) }))
     .sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -2120,6 +2131,8 @@ export function capitalHistorySeries(data: AppData, days: HeroWindow, now: Date 
     }
   }
   for (let k = 0; k < dayList.length; k++) {
+    while (mark + 1 < marks.length && marks[mark + 1].day <= dayList[k]) mark++;
+    if (mark >= 0) out[k] += marks[mark].value;
     for (const { date, amount } of freeEntries) {
       if (date <= dayList[k]) out[k] += amount;
     }
@@ -2688,7 +2701,7 @@ export function standaloneGoalsProgress(data: AppData, now: Date = new Date()): 
   if (active.length === 0) return [];
 
   const ps = portfolioSummary(data, now);
-  const grandCapital = ps.workingCapital + freeCapitalBalance(data);
+  const grandCapital = ps.workingCapital + iisCapital(data) + freeCapitalBalance(data);
 
   return active.map((g) => {
     const targetValue = convert(g.targetAmount, g.currency, data);

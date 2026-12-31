@@ -1,3 +1,4 @@
+import { moscowDay } from './meetingCalendar';
 import type { KeyRatePoint } from '@/domain/keyRateHistory';
 
 /**
@@ -26,11 +27,6 @@ function buildEnvelope(fromDate: string, toDate: string): string {
 </soap:Envelope>`;
 }
 
-function todayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 /**
  * Тянет дневные ставки за [fromDate, сегодня] и схлопывает в точки изменений.
  * `fromDate` должен быть ≤ дате последней уже известной точки — иначе, если
@@ -44,7 +40,7 @@ export async function fetchKeyRateHistory(fromDate: string = EARLIEST_DATE): Pro
       'Content-Type': 'text/xml; charset=utf-8',
       SOAPAction: 'http://web.cbr.ru/KeyRateXML',
     },
-    body: buildEnvelope(fromDate, todayIso()),
+    body: buildEnvelope(fromDate, moscowDay(new Date())),
   });
   if (!res.ok) throw new Error(`cbr.ru ответил ${res.status}`);
   const xml = await res.text();
@@ -86,7 +82,7 @@ export function mergeKeyRateHistory(stored: KeyRatePoint[], fetched: KeyRatePoin
  * не должна становиться текущей ставкой раньше времени.
  */
 export function currentKeyRate(history: KeyRatePoint[], now: Date = new Date()): number {
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const today = moscowDay(now);
   let best: KeyRatePoint | undefined;
   for (const p of history) {
     if (p.date > today) continue;

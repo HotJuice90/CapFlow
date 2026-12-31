@@ -10,12 +10,14 @@ import React, {
 import type { Organization, TaxYearRecord } from '@/domain/types';
 import { repository } from '@/storage/repository';
 import { appAlert } from '@/lib/dialog';
+import { setReceipt } from '@/domain/iisRefund';
 import { type AppData, emptyAppData } from '@/storage/types';
 import { buildDemoData } from '@/data/seed';
 import { findBankByName } from '@/domain/banks';
 import { fetchCbrRates } from '@/rates/cbr';
 import { currentKeyRate, fetchKeyRateHistory, mergeKeyRateHistory, EARLIEST_DATE } from '@/rates/keyRate';
 import { KEY_RATE_HISTORY } from '@/domain/keyRateHistory';
+import { syncMeetings } from './actions/syncMeetings';
 import { shouldSyncKeyRate } from '@/domain/keyRateMeetings';
 import { computeTaxYearRecord } from './selectors';
 import { setAbbreviateMillionsDefault, setKopecksDefault } from '@/format';
@@ -38,6 +40,8 @@ interface DataContextValue extends AssetActions, CatalogActions, FreeCapitalActi
   loading: boolean;
   hasDemo: boolean;
   reload: () => Promise<void>;
+  saveReceipt: (year: number, previous?: AppData['freeCapitalEntries'][number], payment?: import('@/domain/iis').IisMovement) => Promise<void>;
+  saveIis: (iis: AppData['iis']) => Promise<void>;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -175,13 +179,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       })();
     }
 
-    const keyRateAge = loaded.keyRateUpdatedAt
-      ? Date.now() - new Date(loaded.keyRateUpdatedAt).getTime()
-      : Infinity;
-    if (keyRateAge > KEY_RATE_TTL_MS) {
-      void (async () => {
+    if (failure) return;
+    void (async () => {
+      const meetings = await syncMeetings(persist, loaded.meetingCalendar);
+      const latest = dataRef.current;
+      const checked = latest.keyRateUpdatedAt;
+      const ageMs = checked ? Date.now() - Date.parse(checked) : Infinity;
+      if (ageMs > KEY_RATE_TTL_MS || shouldSyncKeyRate(checked, new Date(), meetings)) {
         try {
-          const stored = loaded.keyRateHistory.length > 0 ? loaded.keyRateHistory : KEY_RATE_HISTORY;
+          const stored = latest.keyRateHistory.length > 0 ? latest.keyRateHistory : KEY_RATE_HISTORY;
           const fetched = await fetchKeyRateHistory(stored[0]?.date ?? EARLIEST_DATE);
           await persist((prev) => {
             const base = prev.keyRateHistory.length > 0 ? prev.keyRateHistory : KEY_RATE_HISTORY;
@@ -198,8 +204,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // офлайн / ЦБ недоступен — оставляем последнюю известную историю
         }
-      })();
-    }
+      }
+    })();
   }, [applyLoaded, persist]);
 
   useEffect(() => {
@@ -237,6 +243,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       loading,
       hasDemo,
       reload,
+      saveReceipt: (year: number, previous?: AppData['freeCapitalEntries'][number], payment?: import('@/domain/iis').IisMovement) =>
+        persist(prev => setReceipt(prev, year, previous, payment)),
+      saveIis: (iis: AppData['iis']) => persist(prev => ({ ...prev, iis })),
       ...assetActions,
       ...catalogActions,
       ...freeCapitalActions,
@@ -244,7 +253,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       ...ratesActions,
       ...settingsActions,
     }),
-    [data, loading, hasDemo, reload, assetActions, catalogActions, freeCapitalActions, goalActions, ratesActions, settingsActions],
+    [data, loading, hasDemo, persist, reload, assetActions, catalogActions, freeCapitalActions, goalActions, ratesActions, settingsActions],
   );
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;

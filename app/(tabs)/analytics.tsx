@@ -35,7 +35,7 @@ import {
   capitalHistorySeries,
   earnedInPeriod,
   incomePaceWindows,
-  freeCapitalBalance,
+  freeCapitalBalance, iisCapital,
   rateSpread,
   taxByInstrument,
   taxByOrganization,
@@ -186,7 +186,8 @@ export default function AnalyticsScreen() {
   // Раз свободный капитал теперь занимает свой сегмент в той же полосе, доли площадок
   // тоже считаем от общего капитала (а не только суммы площадок) — иначе сегменты
   // перестают складываться в 100% одной полосы.
-  const grandTotal = byOrg.total + freeCapital;
+  const iis = iisCapital(data);
+  const grandTotal = byOrg.total + freeCapital + iis;
   const freeCapitalShare = grandTotal > 0 ? freeCapital / grandTotal : 0;
   const orgShare = (capital: number) => capital / (grandTotal || byOrg.total || 1);
 
@@ -229,7 +230,7 @@ export default function AnalyticsScreen() {
     // Показываем только когда есть свободные деньги — иначе тут всегда 100%, бесполезно.
     effTiles.push({
       key: 'workingShare', icon: 'account-balance-wallet', color: tokens.accent.base,
-      label: 'Активный\nкапитал', value: `${Math.round((byOrg.total / grandTotal) * 100)}%`,
+      label: 'Активный\nкапитал', value: `${Math.round(((byOrg.total + iis) / grandTotal) * 100)}%`,
     });
   }
   // Чистая ставка — средняя ставка за вычетом НДФЛ. Именно от avgRate, а не от
@@ -307,7 +308,13 @@ export default function AnalyticsScreen() {
       >
         <ScreenTitle>{t.tabs.analytics}</ScreenTitle>
 
-        {!hasAssets ? (
+        {!hasAssets && data.iis ? (
+          <Card>
+            <Text style={styles.emptyTitle}>Общий капитал</Text>
+            <Text style={styles.heroValue}>{formatMoney(grandTotal, { currency: cur })}</Text>
+            <Text style={styles.emptyHint}>ИИС-3 · {formatMoney(iis, { currency: cur })}</Text>
+          </Card>
+        ) : !hasAssets ? (
           <Card style={styles.empty}>
             <MaterialIcons name="insights" size={40} color={tokens.accent.base} />
             <Text style={styles.emptyTitle}>Недостаточно данных</Text>
@@ -341,7 +348,7 @@ export default function AnalyticsScreen() {
                 ) : null}
               </View>
               <Text style={styles.heroValue} numberOfLines={1} adjustsFontSizeToFit>
-                {formatMoney(summary.totalCapital + freeCapital, { currency: cur })}
+                {formatMoney(summary.totalCapital + freeCapital + iis, { currency: cur })}
               </Text>
             </View>
 
@@ -542,6 +549,7 @@ export default function AnalyticsScreen() {
                 key={`${byOrg.groups.map((g) => g.key).join('-')}|${freeCapital > 0 ? 'free' : 'none'}`}
                 style={styles.allocationBar}
               >
+                {iis > 0 && <View style={[styles.allocationSegment, { flex: Math.max(orgShare(iis), 0.01), backgroundColor: tokens.accent.base }]} />}
                 {byOrg.groups.map((g) => (
                   <View
                     key={g.key}
@@ -563,6 +571,7 @@ export default function AnalyticsScreen() {
                 ) : null}
               </View>
 
+              {iis > 0 && <Text style={styles.emptyHint}>ИИС-3 · {formatMoney(iis, { currency: cur })} · {Math.round(orgShare(iis) * 100)}%</Text>}
               {freeCapital > 0 ? (
                 // ImageBackground сам не нажимается — оборачиваем в Pressable.
                 // Ведёт в кошелёк: увидел «можно разместить» — сразу к ленте

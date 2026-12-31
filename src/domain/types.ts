@@ -239,7 +239,7 @@ export interface CalcParams {
    *  тогда ответ выводится из taxRate (см. otherIncomeOf). Нужен с 2027 года. */
   incomeOver24?: boolean;
   /** Доход кроме процентов, ₽. Нужен только при incomeOver24, можно не заполнять. */
-  otherIncome?: { amount: number; basis: 'monthNet' | 'yearGross' };
+  otherIncome?: { year?: number; amount: number; basis: 'monthNet' | 'yearGross' };
 }
 
 /** Производные значения. Никогда не сохраняются — считаются на лету. */
@@ -379,6 +379,7 @@ export interface Goal {
  * пользователь вручную перепечатывал) — тот больше не используется.
  */
 export interface FreeCapitalEntry {
+  iisRefundYear?: number; // год взноса, не дата поступления
   id: string;
   date: string; // ISO 'YYYY-MM-DD'
   amount: number; // + пополнение, − списание

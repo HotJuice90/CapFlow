@@ -1,3 +1,5 @@
+import { moscowDay } from '@/rates/meetingCalendar';
+
 /**
  * График заседаний Совета директоров Банка России по ключевой ставке
  * (cbr.ru/dkp/cal_mp/). Только даты: решение может и не менять ставку, и
@@ -9,12 +11,10 @@
  * вообще имеет смысл спрашивать ЦБ о ставке (см. shouldSyncKeyRate): меняется
  * она только по итогам заседания, между ними опрос сервера — трафик впустую.
  *
- * Список бэйзлайновый и обновляется РУКАМИ: машиночитаемого фида у графика нет,
- * ЦБ публикует его на год вперёд отдельной страницей. Когда появится расписание
- * на 2027-й — дописать сюда. Если список протухнет, сверка не встанет: есть
- * запасной интервал (см. STALE_MS).
+ * Встроенный резерв для первого запуска без сети. Полные годы с сайта ЦБ
+ * заменяют соответствующие годы этого списка (см. syncMeetings).
  *
- * Актуально на 26.09.2026.
+ * Расписание до конца 2027 года.
  */
 export const KEY_RATE_MEETINGS: string[] = [
   '2026-02-13',
@@ -25,16 +25,19 @@ export const KEY_RATE_MEETINGS: string[] = [
   '2026-09-11',
   '2026-10-23',
   '2026-12-18',
+  '2027-02-12',
+  '2027-03-19',
+  '2027-04-30',
+  '2027-06-11',
+  '2027-07-30',
+  '2027-09-10',
+  '2027-10-22',
+  '2027-12-17',
 ];
-
-function todayIso(now: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
-}
 
 /** Последнее СОСТОЯВШЕЕСЯ заседание, или undefined — если график ещё не начался. */
 export function lastMeeting(now: Date = new Date(), meetings = KEY_RATE_MEETINGS): string | undefined {
-  const today = todayIso(now);
+  const today = moscowDay(now);
   let best: string | undefined;
   for (const d of meetings) {
     if (d <= today && (!best || d > best)) best = d;
@@ -44,7 +47,7 @@ export function lastMeeting(now: Date = new Date(), meetings = KEY_RATE_MEETINGS
 
 /** Ближайшее предстоящее заседание, или undefined — если график кончился. */
 export function nextMeeting(now: Date = new Date(), meetings = KEY_RATE_MEETINGS): string | undefined {
-  const today = todayIso(now);
+  const today = moscowDay(now);
   let best: string | undefined;
   for (const d of meetings) {
     if (d > today && (!best || d < best)) best = d;
@@ -68,9 +71,18 @@ export function shouldSyncKeyRate(
 ): boolean {
   if (!lastCheckedIso) return true;
   const checked = new Date(lastCheckedIso);
-  if (now.getTime() - checked.getTime() > STALE_MS) return true;
+  if (!Number.isFinite(checked.getTime()) || checked > now || now.getTime() - checked.getTime() > STALE_MS) return true;
   const last = lastMeeting(now, meetings);
-  return last !== undefined && new Date(`${last}T00:00:00`) > checked;
+  if (!last) return false;
+  // Утренняя сверка не закрывает день решения. Дневной ряд ЦБ обновляется
+  // по дате вступления в силу, поэтому повторяем после выходных.
+  const release = new Date(last + 'T13:30:00+03:00');
+  const effective = new Date(last + 'T00:00:00Z');
+  do {
+    effective.setUTCDate(effective.getUTCDate() + 1);
+  } while (effective.getUTCDay() === 0 || effective.getUTCDay() === 6);
+  const day = effective.toISOString().slice(0, 10);
+  return (release <= now && checked < release) || (moscowDay(now) >= day && moscowDay(checked) < day);
 }
 
 /**

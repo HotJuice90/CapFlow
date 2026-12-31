@@ -3,6 +3,10 @@ import { lastMeeting, meetingOutcome, nextMeeting, shouldSyncKeyRate } from './k
 const meetings = ['2026-07-24', '2026-09-11', '2026-10-23'];
 
 describe('график заседаний', () => {
+  it('переходит с последнего заседания 2026 года на календарь 2027 года', () => {
+    expect(nextMeeting(new Date(2026, 11, 31))).toBe('2027-02-12');
+    expect(lastMeeting(new Date(2027, 11, 31))).toBe('2027-12-17');
+  });
   it('последнее состоявшееся — не путать с ближайшим будущим', () => {
     expect(lastMeeting(new Date(2026, 8, 26), meetings)).toBe('2026-09-11');
     expect(nextMeeting(new Date(2026, 8, 26), meetings)).toBe('2026-10-23');

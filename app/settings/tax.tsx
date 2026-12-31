@@ -84,12 +84,12 @@ export default function TaxScreen() {
                 value={params.otherIncome?.amount || undefined}
                 suffix="₽"
                 grouped
-                onChange={(v) => void updateParams({ otherIncome: v ? { amount: v, basis } : undefined })}
+                onChange={(v) => void updateParams({ otherIncome: v ? { year: ruleYear, amount: v, basis } : undefined })}
               />
               <Segmented
                 value={basis}
                 options={[{ label: 'В месяц на руки', value: 'monthNet' }, { label: 'За год до налога', value: 'yearGross' }]}
-                onChange={(v) => { tapBuzz(); void updateParams({ otherIncome: { amount: params.otherIncome?.amount ?? 0, basis: v } }); }}
+                onChange={(v) => { tapBuzz(); void updateParams({ otherIncome: { year: ruleYear, amount: params.otherIncome?.amount ?? 0, basis: v } }); }}
               />
             </View>
           ) : null}

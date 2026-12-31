@@ -24,7 +24,7 @@ describe('migrate', () => {
 
   it('подтягивает ключевую ставку из истории, а не оставляет сохранённую', () => {
     const stale = { ...emptyAppData(), keyRateHistory: history, params: { taxRate: 13, keyRate: 16, taxFreeLimit: 160_000 } };
-    expect(migrate(stale).params.keyRate).toBe(14.25);
+    expect(migrate(stale).params.keyRate).toBe(14);
   });
 
   it('пересчитывает необлагаемый лимит, пока он не задан руками', () => {

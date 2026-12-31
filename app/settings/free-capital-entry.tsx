@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { NumberField, DateField, TextField, Segmented } from '@/components/form/fields';
 import { useData } from '@/state/DataContext';
+import { localDay } from '@/domain/iis';
 import { appAlert } from '@/lib/dialog';
 import { tapBuzz, successBuzz, warnBuzz } from '@/lib/haptics';
 import { tokens, font } from '@/theme';
@@ -27,7 +28,9 @@ export default function FreeCapitalEntrySheet() {
   if (!entry) return null;
   const symbol = CURRENCY_SYMBOL[entry.currency];
 
-  const canSave = amount !== undefined && amount > 0 && !!date;
+  const min = entry.iisRefundYear ? entry.iisRefundYear + '-01-01' : undefined;
+  const canSave = amount !== undefined && amount > 0 && !!date &&
+    (!min || (date >= min && date <= localDay() && amount <= Number.MAX_SAFE_INTEGER / 100));
 
   const onSave = async () => {
     if (!canSave || amount === undefined) return;
@@ -63,7 +66,7 @@ export default function FreeCapitalEntrySheet() {
       <Text style={s.title}>Изменить запись</Text>
 
       <ScrollView style={s.scroll} nestedScrollEnabled showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <Segmented
+        {min ? <Text style={s.title}>Возврат по ИИС-3 за {entry.iisRefundYear} год</Text> : <Segmented
           label="Операция"
           value={direction}
           options={[
@@ -71,7 +74,7 @@ export default function FreeCapitalEntrySheet() {
             { label: 'Списание', value: 'out' },
           ]}
           onChange={(v) => { tapBuzz(); setDirection(v); }}
-        />
+        />}
         <NumberField
           label={direction === 'in' ? 'Сумма пополнения' : 'Сумма списания'}
           value={amount}
@@ -80,7 +83,7 @@ export default function FreeCapitalEntrySheet() {
           suffix={symbol}
           grouped
         />
-        <DateField label="Дата" value={date} onChange={setDate} />
+        <DateField label="Дата" minDate={min} maxDate={min ? localDay() : undefined} value={date} onChange={setDate} />
         <TextField
           label="Комментарий (необязательно)"
           value={comment}

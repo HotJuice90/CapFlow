@@ -4,6 +4,7 @@ import type { AppData, RateSnapshot } from '@/storage/types';
 import { fetchCbrRates, fetchCbrHistory } from '@/rates/cbr';
 import { currentKeyRate, fetchKeyRateHistory, mergeKeyRateHistory, taxFreeLimitForYear, EARLIEST_DATE } from '@/rates/keyRate';
 import { KEY_RATE_HISTORY } from '@/domain/keyRateHistory';
+import { syncMeetings } from './syncMeetings';
 import type { Persist } from './persist';
 
 /** Добавляет срез курсов за сегодня в историю (дедуп по дню, последние 90). */
@@ -39,6 +40,7 @@ export function useRatesActions(data: AppData, persist: Persist): RatesActions {
   );
 
   const refreshRates = useCallback(async () => {
+    void syncMeetings(persist);
     const fetched = await fetchCbrRates();
     await persist((prev) => {
       const rates = { ...prev.rates, ...fetched };
@@ -72,6 +74,7 @@ export function useRatesActions(data: AppData, persist: Persist): RatesActions {
    */
   const resetRateHistory = useCallback(async () => {
     const hist = await fetchCbrHistory();
+    void syncMeetings(persist);
     const fetched = await fetchCbrRates();
     await persist((prev) => {
       const rates = { ...prev.rates, ...fetched };
@@ -86,6 +89,7 @@ export function useRatesActions(data: AppData, persist: Persist): RatesActions {
   }, [persist]);
 
   const refreshKeyRate = useCallback(async () => {
+    void syncMeetings(persist);
     const stored = data.keyRateHistory.length > 0 ? data.keyRateHistory : KEY_RATE_HISTORY;
     const fromDate = stored[0]?.date ?? EARLIEST_DATE;
     const fetched = await fetchKeyRateHistory(fromDate);

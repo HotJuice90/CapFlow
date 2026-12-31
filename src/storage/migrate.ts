@@ -1,3 +1,6 @@
+import { validCalendar } from '@/rates/meetingCalendar';
+import { validReceipts } from '@/domain/iisRefund';
+import { validIis } from '@/domain/iis';
 import { type AppData, DEFAULT_RATES, emptyAppData, SCHEMA_VERSION } from './types';
 import { KEY_RATE_HISTORY } from '@/domain/keyRateHistory';
 import { currentKeyRate, mergeKeyRateHistory, taxFreeLimitForYear } from '@/rates/keyRate';
@@ -9,6 +12,8 @@ import { classifyLegacyWithdrawals } from '@/calc/engine';
 export function migrate(data: AppData): AppData {
   // бэкафилл полей, появившихся позже (для уже установленных копий)
   const next: AppData = { ...data };
+  // Старые файлы без ИИС оставляем как есть. Повреждённую запись сохранит механизм восстановления.
+  if (next.iis !== undefined && !validIis(next.iis)) throw new Error('Повреждены данные ИИС-3');
   // Объекты-контейнеры добираем от дефолтов ПЕРВЫМ делом: дальше по коду к ним
   // идут обращения вида `next.settings.abbreviateMillions`, и отсутствие любого
   // из них роняло бы всю загрузку (а раньше — и данные, см. RESCUE_KEY).
@@ -35,6 +40,7 @@ export function migrate(data: AppData): AppData {
   );
   if (!next.goals) next.goals = [];
   if (!next.freeCapitalEntries) next.freeCapitalEntries = [];
+  if (!validReceipts(next.freeCapitalEntries)) throw new Error('Проверьте операции возврата НДФЛ по ИИС-3');
 
   // Выплаты процентов по накопительным счетам раньше просто копились рядом с
   // телом и ничего не приносили. Теперь по умолчанию они причисляются к телу,
@@ -95,6 +101,8 @@ export function migrate(data: AppData): AppData {
   // история где-то обрезалась (напр. неудачный live-фетч), старый бэйзлайн
   // с 2013 года всё равно домердживается на каждой загрузке, не только один раз.
   next.keyRateHistory = mergeKeyRateHistory(KEY_RATE_HISTORY, next.keyRateHistory ?? []);
+  // Справочный кеш необязателен. Некорректный кеш не мешает восстановить портфель.
+  if (next.meetingCalendar !== undefined && !validCalendar(next.meetingCalendar)) delete next.meetingCalendar;
   if (next.keyRateUpdatedAt === undefined) next.keyRateUpdatedAt = null;
   // Ключевая ставка в расчётах — производная от истории, а не отдельно
   // хранимое число: руками её нигде не редактируют (на экране ставки есть

@@ -9,7 +9,7 @@ import { ScreenBackground } from '@/components/ScreenBackground';
 import { Segmented, groupWhileTyping } from '@/components/form/fields';
 import { openDatePicker } from '@/lib/datePicker';
 import { useData } from '@/state/DataContext';
-import { freeCapitalBalance, portfolioSummary } from '@/state/selectors';
+import { freeCapitalBalance, iisCapital, portfolioSummary } from '@/state/selectors';
 import { appAlert } from '@/lib/dialog';
 import { tapBuzz, successBuzz, warnBuzz } from '@/lib/haptics';
 import { uid } from '@/utils/id';
@@ -44,7 +44,7 @@ export default function CapitalScreen() {
 
   // Доля в общем капитале — единственная полезная подпись к балансу: сама
   // сумма и так на виду, а вот «много это или мало» без неё не понять.
-  const working = useMemo(() => portfolioSummary(data).workingCapital, [data]);
+  const working = useMemo(() => portfolioSummary(data).workingCapital + iisCapital(data), [data]);
   const share = balance > 0 && working + balance > 0 ? balance / (working + balance) : 0;
 
   const [direction, setDirection] = useState<Direction>('in');

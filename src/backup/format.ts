@@ -1,3 +1,4 @@
+import { localDay, validIis } from '@/domain/iis';
 import type { AppData } from '@/storage/types';
 import { DEFAULT_RATES, SCHEMA_VERSION } from '@/storage/types';
 import { migrate } from '@/storage/migrate';
@@ -96,6 +97,10 @@ export function parseBackup(text: string): ParsedBackup {
   if (typeof raw.schemaVersion === 'number' && raw.schemaVersion > SCHEMA_VERSION) {
     throw new Error('Копия сделана в более новой версии приложения. Обновите CapFlow и повторите попытку.');
   }
+  if (raw.iis !== undefined && (!validIis(raw.iis) ||
+    [...raw.iis.movements, ...raw.iis.valuations].some(e => e.date > localDay()))) {
+    throw new Error('В копии повреждены данные ИИС-3. Проверьте даты и суммы.');
+  }
   for (const { key, label, shape } of LISTS) {
     const list = raw[key];
     if (list === undefined || list === null) continue;
@@ -109,6 +114,9 @@ export function parseBackup(text: string): ParsedBackup {
   }
 
   const { exportedAt, logoFiles, ...rest } = raw as unknown as AppData & BackupExtras;
+  if (rest.freeCapitalEntries?.some(e => e.iisRefundYear !== undefined && e.date > localDay())) {
+    throw new Error('В копии указана будущая дата возврата НДФЛ по ИИС-3.');
+  }
   return {
     // seededDemo: в копии уже есть свои данные, демо поверх них сеять нельзя
     data: { ...migrate(rest), seededDemo: true },

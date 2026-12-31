@@ -27,6 +27,7 @@ import Animated, {
 import { ScreenBackground } from '@/components/ScreenBackground';
 import { HeroField } from '@/components/hero/HeroField';
 import { heroState } from '@/components/hero/heroState';
+import { IisCard } from '@/components/IisCard';
 import { Card } from '@/components/Card';
 import { AssetRow, rowAmount } from '@/components/AssetRow';
 import { OrgLogo } from '@/components/BankLogo';
@@ -37,7 +38,7 @@ import {
   buildAssetViews,
   portfolioSummary,
   incomeRunRateSeries,
-  freeCapitalBalance,
+  freeCapitalBalance, iisCapital,
   analyticsSummary,
   liquidity,
   goalsProgress,
@@ -284,7 +285,7 @@ export default function HomeScreen() {
         incomePerDay: summary.incomePerDay,
         daily: runRate,
         assetCount: views.length,
-        workingCapital: summary.workingCapital,
+        workingCapital: summary.workingCapital + iisCapital(data),
         freeCapital: freeCapitalBalance(data),
         premiumToKeyRate: summary.premiumToKeyRate,
         eventToday: heroEvent ? (heroEvent.kind as 'payout' | 'maturity') : null,
@@ -579,7 +580,7 @@ export default function HomeScreen() {
               <HeroTile
                 icon="wallet-outline"
                 label={['Капитал', 'в работе']}
-                value={formatMoney(summary.workingCapital, { currency: cur, kopecks: 'hide' })}
+                value={formatMoney(summary.workingCapital + iisCapital(data), { currency: cur, kopecks: 'hide' })}
                 onPress={() => router.push('/analytics')}
               />
               <HeroTile
@@ -696,6 +697,7 @@ export default function HomeScreen() {
                 <Text style={styles.sortText}>{sort.label}</Text>
               </Pressable>
             </View>
+            <IisCard />
             {/* Каждый актив — независимая карточка, а не строка в общей: так у
                 него есть свои границы и воздух вокруг, и список перестаёт
                 читаться однородной плитой. */}
@@ -919,7 +921,10 @@ export default function HomeScreen() {
 
           </>
         ) : (
-          <EmptyAssets />
+          <>
+            <IisCard />
+            {!data.iis && <EmptyAssets />}
+          </>
         )}
       </Animated.ScrollView>
     </ScreenBackground>
