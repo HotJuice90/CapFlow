@@ -178,8 +178,10 @@ describe('analyticsSummary — разбивка налога года на «у�
     assets: [withheldAsset, selfAsset],
   };
 
+  // До агентского режима обычный банк не удерживает налог с процентов.
+  const beforeAgents = new Date(2026, 6, 1);
   test('taxYearWithheld считается плоско (без лимита), taxYearSelf — с лимитом', () => {
-    const s = analyticsSummary(data);
+    const s = analyticsSummary(data, beforeAgents);
     const annual = 5_000_000 * 0.12; // одинаково у обоих активов
     expect(s.taxYearWithheld).toBeCloseTo(annual * 0.13, 2);
     expect(s.taxYearSelf).toBeCloseTo((annual - 160_000) * 0.13, 2);
@@ -188,9 +190,15 @@ describe('analyticsSummary — разбивка налога года на «у�
   });
 
   test('без единого актива с флагом — вся сумма года падает в «доплатить самому»', () => {
-    const s = analyticsSummary({ ...data, assets: [{ ...selfAsset, id: 'a3' }] });
+    const s = analyticsSummary({ ...data, assets: [{ ...selfAsset, id: 'a3' }] }, beforeAgents);
     expect(s.taxYearWithheld).toBeCloseTo(0, 6);
     expect(s.taxYearSelf).toBeCloseTo(s.taxYear, 6);
+  });
+
+  test('в 2027 обычный банк удерживает 13% сверх лимита', () => {
+    const s = analyticsSummary({ ...data, assets: [selfAsset] }, new Date(2027, 6, 1));
+    expect(s.taxYearWithheld).toBeCloseTo((600_000 - 160_000) * 0.13, 2);
+    expect(s.taxYearSelf).toBeCloseTo(0, 2);
   });
 
   /**

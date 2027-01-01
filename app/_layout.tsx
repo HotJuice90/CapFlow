@@ -23,7 +23,7 @@ applyGlobalFont();
  * встретится с системными иконками — иконки остаются читаемыми, кашу не видно.
  * Цвет = верхний стоп фонового градиента (#F2F4F9).
  */
-const SHEET_ROUTES = ['/currency-picker', '/option-picker', '/action-sheet', '/tax-breakdown', '/payout', '/bank-timing-detail', '/date-picker', '/goal-icon-picker', '/settings/manual-rates', '/settings/free-capital-entry', '/catalog/instrument-detail', '/asset/balance-adjust', '/asset/rate-adjust'];
+const SHEET_ROUTES = ['/currency-picker', '/option-picker', '/action-sheet', '/payout', '/bank-timing-detail', '/date-picker', '/goal-icon-picker', '/settings/manual-rates', '/settings/free-capital-entry', '/catalog/instrument-detail', '/asset/balance-adjust', '/asset/rate-adjust'];
 
 function StatusBarMask() {
   const insets = useSafeAreaInsets();
@@ -119,18 +119,7 @@ export default function RootLayout() {
                 animation: 'none',
               }}
             />
-            <Stack.Screen
-              name="tax-breakdown"
-              options={{
-                presentation: 'formSheet',
-                // С 2027 года внутри список банков — может быть выше экрана.
-                sheetAllowedDetents: [0.92],
-                sheetCornerRadius: 24,
-                sheetGrabberVisible: false,
-                gestureEnabled: true,
-                animation: 'none',
-              }}
-            />
+            <Stack.Screen name="tax-breakdown" />
             <Stack.Screen
               name="option-picker"
               options={{

@@ -159,6 +159,38 @@ export function payoutTax(
 // До пересечения лимита валовой ряд банка не зависит от удержания.
 // После пересечения облагается весь следующий процент. Поэтому достаточно
 // одной границы на банк и год, без рекурсивного обращения к taxCurve.
+// Предварительный ряд одного договора не зависит от валюты отображения и других
+// активов напрямую. Все влияющие на него удержания входят в plan. При изменении
+// портфеля пересчитываем суммы банка, сохраняя неизменившиеся ряды в валюте актива.
+const provisionalCache = new WeakMap<Asset, Map<number, {
+  instrument: FinancialInstrument; key: string; paid: number[];
+}>>();
+const yearEdges = new Map<number, string[]>();
+
+function dailyEdges(year: number): string[] {
+  const hit = yearEdges.get(year);
+  if (hit) return hit;
+  const start = year + '-01-01', end = (year + 1) + '-01-01';
+  const dates = [start];
+  for (let d = start; d < end;) { d = addDays(d, 1); dates.push(d); }
+  if (yearEdges.size >= 16) yearEdges.clear();
+  yearEdges.set(year, dates);
+  return dates;
+}
+
+function provisionalPayments(asset: Asset, instrument: FinancialInstrument, closedAt: Date | null,
+  year: number, plan: CapPlan, dates: string[], today: string): number[] {
+  let rows = provisionalCache.get(asset);
+  if (!rows) provisionalCache.set(asset, rows = new Map());
+  const key = JSON.stringify([today, closedAt?.getTime(), plan]);
+  const hit = rows.get(year);
+  if (hit && hit.instrument === instrument && hit.key === key) return hit.paid;
+  const paid = paidIncomeSeries(asset, instrument, dates, closedAt ?? undefined, plan);
+  if (rows.size >= 8 && !hit) rows.clear();
+  rows.set(year, { instrument, key, paid });
+  return paid;
+}
+
 const capCache = new WeakMap<AppData, Map<string, CapPlan>>();
 export function capPlan(data: AppData, asset: Asset, through: number, now = new Date()): CapPlan | undefined {
   if (through < AGENT_REGIME_FROM) return undefined;
@@ -167,7 +199,8 @@ export function capPlan(data: AppData, asset: Asset, through: number, now = new 
       isPlatformTaxed(asset, instrument, through)) return undefined;
   let cache = capCache.get(data);
   if (!cache) capCache.set(data, cache = new Map());
-  const key = JSON.stringify([instrument.organizationId, through, now.getFullYear()]);
+  const today = addDays(new Date(), 0);
+  const key = JSON.stringify([instrument.organizationId, through, addDays(now, 0), today]);
   const hit = cache.get(key);
   if (hit) return hit;
   const plan: CapPlan = {};
@@ -181,11 +214,10 @@ export function capPlan(data: AppData, asset: Asset, through: number, now = new 
     const limit = taxFreeLimitOf(data, year, now) * effectiveRate(data, data.settings.defaultCurrency);
     // На пробном проходе текущий год без удержаний, прошлые уже рассчитаны.
     plan[year] = { day: end, fraction: 0 };
-    const dates = [start];
-    for (let d = start; d < end; ) { d = addDays(d, 1); dates.push(d); }
+    const dates = dailyEdges(year);
     const totals = dates.map(() => 0);
     for (const e of entries) {
-      const paid = paidIncomeSeries(e.asset, e.instrument, dates, e.closedAt ?? undefined, plan);
+      const paid = provisionalPayments(e.asset, e.instrument, e.closedAt, year, plan, dates, today);
       const rate = effectiveRate(data, e.asset.currency);
       for (let k = 1; k < dates.length; k++) totals[k] += Math.max(0, paid[k] - paid[0]) * rate;
     }
@@ -478,7 +510,9 @@ export function taxImpact(
   instrument: FinancialInstrument,
   now: Date = new Date(),
 ): { tax: number; paid: number } {
-  const without: AppData = { ...data, assets: data.assets.filter((a) => a.id !== draft.id) };
+  // При создании черновика исходный портфель уже рассчитан на главной.
+  const without = data.assets.some(a => a.id === draft.id)
+    ? { ...data, assets: data.assets.filter(a => a.id !== draft.id) } : data;
   const withDraft: AppData = {
     ...without,
     instruments: [...data.instruments.filter((i) => i.id !== instrument.id), instrument],

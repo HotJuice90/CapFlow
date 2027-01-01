@@ -36,14 +36,15 @@ import { ActiveGoalCard, MetricCard } from '@/components/goals/GoalCard';
 import { useData } from '@/state/DataContext';
 import {
   buildAssetViews,
-  portfolioSummary,
+  portfolioTotals,
+  bankIncomePerDay,
   incomeRunRateSeries,
   freeCapitalBalance, iisCapital,
   analyticsSummary,
   liquidity,
   goalsProgress,
   idleCapital,
-  upcomingEvents,
+  nextFocusEvent,
   eventsToday,
   standaloneGoalsProgress,
   type GoalProgress,
@@ -232,15 +233,16 @@ export default function HomeScreen() {
   );
 
   const views = useMemo(() => buildAssetViews(data), [data]);
-  const summary = useMemo(() => portfolioSummary(data), [data]);
+  const summary = useMemo(() => portfolioTotals(data), [data]);
   const runRate = useMemo(() => incomeRunRateSeries(data, 30), [data]);
-  const taxSummary = useMemo(() => analyticsSummary(data), [data]);
   // С 2027 года налог удерживают банки, а самому остаётся только доплата —
   // числа из taxYear, как во всех остальных экранах.
   const ty = useMemo(() => taxYearOf(data, new Date().getFullYear()), [data]);
-  // Ближайшее событие — одной фокус-карточкой; остальные — в календаре
-  // (тап по карточке), счётчик «ещё N» убран: ничего не объяснял.
-  const nextEvents = useMemo(() => upcomingEvents(data, new Date(), 20), [data]);
+  // Для агентского режима факт уже рассчитан в taxYear. Месячные графики
+  // и прогноз по каждому активу на главной не нужны.
+  const legacy = useMemo(() => ty.agent ? undefined : analyticsSummary(data), [data, ty.agent]);
+  const bankPaid = legacy?.selfAccrued ?? ty.fact.paid;
+  const bankDaily = useMemo(() => bankIncomePerDay(data), [data]);
   // Свёрнут по умолчанию: на главной нужен ответ «сколько без налога / сколько
   // доплатить», полоса и разбивка — по запросу.
   const [taxOpen, setTaxOpen] = useState(false);
@@ -250,6 +252,9 @@ export default function HomeScreen() {
   // показать только один — значит спрятать остальной доход.
   const todayEvents = useMemo(() => eventsToday(data), [data]);
   const heroEvent = todayEvents[0] ?? null;
+  // В день события герой уже рассказывает о нём — в «Дальше» его не повторяем.
+  const hideToday = !!heroEvent;
+  const focusEvent = useMemo(() => nextFocusEvent(data, hideToday), [data, hideToday]);
   const heroEventTotal = todayEvents.reduce((sum, e) => sum + e.amountBase, 0);
   // Площадка события — для логотипа рядом с названием: «принёс доход» без
   // лица банка читается безлично, а лого опознаётся быстрее текста.
@@ -402,11 +407,6 @@ export default function HomeScreen() {
   const hasAssets = views.length > 0;
   const hasArchived = data.assets.some((a) => a.status !== 'active');
   const cur = data.settings.defaultCurrency;
-  // В день события герой уже рассказывает о нём — в «Дальше» его не повторяем.
-  const shownEvents = heroEvent
-    ? nextEvents.filter((e) => !(e.kind !== 'overdue' && e.daysRemaining === 0))
-    : nextEvents;
-  const focusEvent = shownEvents[0] ?? null;
   const eventTone = focusEvent?.kind === 'overdue' ? tokens.semantic.warning : tokens.accent.base;
   // Площадка события: её лого в центре кольца и её цвет в заливке — по лицу
   // банка актив опознаётся быстрее, чем по названию.
@@ -424,20 +424,21 @@ export default function HomeScreen() {
   // прогноза за год. Лимит — льгота только для активов «доплатить самому»:
   // те, где банк удерживает налог сам, в этом дележе не участвуют вообще.
   const taxLimit = ty.fact.limit;
-  const taxRemain = Math.max(0, taxLimit - taxSummary.selfAccrued);
+  const taxRemain = Math.max(0, taxLimit - bankPaid);
   const taxYear = new Date().getFullYear();
-  const taxOver = taxSummary.selfAccrued > taxLimit;
-  const taxExcess = Math.max(0, taxSummary.selfAccrued - taxLimit);
+  const taxOver = bankPaid > taxLimit;
+  const taxExcess = Math.max(0, bankPaid - taxLimit);
   // Бар — обратный отсчёт: пока лимит не выбран, заполнена ОСТАВШАЯСЯ доля и
   // она утекает; лимит пробит — бар заполняется заново другим цветом, уже
   // превышением (в масштабе того же лимита).
   const taxBarPct = taxLimit > 0
-    ? Math.max(0, Math.min(100, ((taxOver ? taxSummary.selfAccrued - taxLimit : taxRemain) / taxLimit) * 100))
+    ? Math.max(0, Math.min(100, ((taxOver ? bankPaid - taxLimit : taxRemain) / taxLimit) * 100))
     : 0;
-  const taxEta = limitEta(taxRemain, taxSummary.selfIncomePerDay, taxOver);
+  const taxEta = limitEta(taxRemain, bankDaily, taxOver);
   const taxLimitEta = taxEta ? limitEtaUntil(taxEta) : null;
   // За вычетом уже уплаченного — то, что площадки ЕЩЁ спишут.
-  const taxWithheldRemaining = Math.max(0, taxSummary.taxAccruedWithheld - taxSummary.taxPaidYear);
+  const taxPaidYear = legacy?.taxPaidYear ?? 0;
+  const taxWithheldRemaining = Math.max(0, (legacy?.taxAccruedWithheld ?? 0) - taxPaidYear);
   const taxToPay = ty.fact.toPay;
   const taxOwes = !ty.agent || taxToPay >= 1;
   const taxOverLabel = !ty.agent
@@ -458,8 +459,8 @@ export default function HomeScreen() {
       { key: 'year', label: '~ за год', value: ty.full.platform.tax, color: tokens.value.forecast },
     ] : []
   ) : [
-    ...(taxSummary.taxPaidYear > 0.5
-      ? [{ key: 'paid', label: 'Уже удержано', value: taxSummary.taxPaidYear, color: tokens.text.primary }]
+    ...(taxPaidYear > 0.5
+      ? [{ key: 'paid', label: 'Уже удержано', value: taxPaidYear, color: tokens.text.primary }]
       : []),
     ...(taxWithheldRemaining > 0.5
       ? [{ key: 'withheld', label: 'Ещё удержат', value: taxWithheldRemaining, color: tokens.value.forecast }]
@@ -740,8 +741,8 @@ export default function HomeScreen() {
             {/* Живая шкала: пока лимит не выбран — крупно остаток, полоса тает к
                 нулю; лимит пробит — крупно налог на сегодня, полоса растёт.
                 Полоса видна и в свёрнутом виде: это и есть смысл блока. Тап по
-                карточке раскрывает пояснение и налог площадок. */}
-            <Pressable onPress={() => { tapBuzz(); setTaxOpen((v) => !v); }}>
+                карточке открывает налоги, стрелка раскрывает пояснение. */}
+            <Pressable accessibilityRole="button" accessibilityLabel="Налоги" onPress={() => { tapBuzz(); router.push('/tax-breakdown' as never); }}>
               <Card>
                 <View style={styles.txHead}>
                   <Text style={styles.txHeroLabel} numberOfLines={1}>
@@ -751,7 +752,10 @@ export default function HomeScreen() {
                     <Pressable style={styles.txRatePill} onPress={() => router.push('/settings/tax')} hitSlop={8}>
                       <Text style={styles.txRateText}>{formatRates(ty.rates)}</Text>
                     </Pressable>
-                    <MaterialIcons name={taxOpen ? 'expand-less' : 'expand-more'} size={20} color={tokens.text.tertiary} />
+                    <Pressable hitSlop={6} accessibilityRole="button" accessibilityLabel="Пояснение к налогу"
+                      accessibilityState={{ expanded: taxOpen }} onPress={() => { tapBuzz(); setTaxOpen(v => !v); }}>
+                      <MaterialIcons name={taxOpen ? 'expand-less' : 'expand-more'} size={20} color={tokens.text.tertiary} />
+                    </Pressable>
                   </View>
                 </View>
 
@@ -773,7 +777,7 @@ export default function HomeScreen() {
                   {taxOver ? (
                     <>
                       <Text style={styles.txEndText} numberOfLines={1}>
-                        <Text style={styles.txEndStrong}>{formatMoney(taxSummary.selfAccrued, { currency: cur, kopecks: 'hide' })}</Text>
+                        <Text style={styles.txEndStrong}>{formatMoney(bankPaid, { currency: cur, kopecks: 'hide' })}</Text>
                         {' / '}{formatMoney(taxLimit, { currency: cur, kopecks: 'hide' })}
                       </Text>
                       <Text style={[styles.txEndText, { color: tokens.value.tax }]} numberOfLines={1}>
@@ -783,7 +787,7 @@ export default function HomeScreen() {
                   ) : (
                     <>
                       <Text style={styles.txEndText} numberOfLines={1}>
-                        Накоплено <Text style={styles.txEndStrong}>{formatMoney(taxSummary.selfAccrued, { currency: cur, kopecks: 'hide' })}</Text>
+                        Накоплено <Text style={styles.txEndStrong}>{formatMoney(bankPaid, { currency: cur, kopecks: 'hide' })}</Text>
                       </Text>
                       <Text style={styles.txEndText} numberOfLines={1}>
                         Лимит <Text style={styles.txEndStrong}>{formatMoney(taxLimit, { currency: cur, kopecks: 'hide' })}</Text>

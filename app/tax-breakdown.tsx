@@ -1,334 +1,198 @@
-import React, { useMemo } from 'react';
-import { ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { MaterialIcons } from '@expo/vector-icons';
 import { OrgLogo } from '@/components/BankLogo';
-import { isAgentYear } from '@/calc';
+import { ScreenBackground } from '@/components/ScreenBackground';
+import { Card } from '@/components/Card';
+import { SubHeader } from '@/components/SubHeader';
+import { SlidingChipTabs } from '@/components/SlidingChipTabs';
 import { useData } from '@/state/DataContext';
-import { analyticsSummary } from '@/state/selectors';
-import { bankTaxRows, taxFreeLimitOf, taxYear } from '@/state/taxYear';
-import { limitEta, limitEtaRow, limitEtaUntil } from '@/lib/taxLimit';
+import { historyYears } from '@/state/history';
+import { taxYear } from '@/state/taxYear';
+import { taxOverview } from '@/state/taxOverview';
+import { addDays, parseLocal } from '@/calc/dayCount';
+import { openDatePicker } from '@/lib/datePicker';
+import { formatMoney, formatRates } from '@/format';
+import { formatDateFull } from '@/format/date';
 import { tokens, font, hexToRgba, textRole } from '@/theme';
-import { formatMoney, formatPercent, formatRates } from '@/format';
 
-/**
- * Разбивка блока «Необлагаемый лимит» (тап по карточке на главной).
- *
- * Каждая плашка — отдельный смысл, со своей иконкой и оттенком: факт (что уже
- * использовано), прогноз (что будет, если темп сохранится), доход мимо лимита
- * (налог удержат за тебя) и справка. Раньше всё шло одним потоком, и прогнозная
- * строка стояла внутри фактического столбика — он не сходился с итогом.
- */
+function Step({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={st.row}>
+      <Text style={st.label}>{label}</Text>
+      <Text style={st.amount} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+    </View>
+  );
+}
+
 export default function TaxBreakdown() {
+  const { data } = useData();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { year: yearParam } = useLocalSearchParams<{ year?: string }>();
-  const nowYear = new Date().getFullYear();
-  const asked = parseInt(yearParam ?? '', 10);
-  const year = Number.isFinite(asked) && asked <= nowYear ? asked : nowYear;
+  const { year: requested } = useLocalSearchParams<{ year?: string }>();
+  const today = addDays(new Date(), 0);
+  const now = useMemo(() => parseLocal(today), [today]);
+  const current = now.getFullYear();
+  const years = useMemo(() => [...new Set([current, current - 1, current + 1, 2026, 2027,
+    ...historyYears(data, now), ...data.taxYearRecords.map(r => r.year)])].sort((a, b) => b - a), [data, now, current]);
+  const [picked, setPicked] = useState<number>();
+  const [expanded, setExpanded] = useState(false);
+  const [asOf, setAsOf] = useState<string>();
+  const year = picked ?? (years.includes(Number(requested)) ? Number(requested) : current);
+  const { annual, banks, point, edge, hasUnknownBank } = useMemo(
+    () => taxOverview(data, year, now, asOf), [data, year, now, asOf]);
+  const { full, agent } = annual;
+  const previous = useMemo(() => year === current ? taxYear(data, year - 1, now) : null, [data, year, current, now]);
+  const selectYear = (y: number) => {
+    setPicked(y);
+    setAsOf(undefined);
+    setExpanded(false);
+  };
+  const future = year > current;
+  const atEnd = edge === (year + 1) + '-01-01';
+  const remain = Math.max(0, full.limit - point.paid);
+  const heroDue = year < current || future || remain < 0.005;
+  const money = (n: number) => formatMoney(n, { currency: data.settings.defaultCurrency, kopecks: 'hide' });
+  const maxDate = year < current ? year + '-12-31' : today;
+  const start = year + '-01-01';
+  const rates = formatRates(annual.rates);
+  const selected = edge > start ? addDays(edge, -1) : start;
+  const unchanged = (a: number, b: number) => money(a) === money(b);
+  const sameTotals = !future && unchanged(point.paid + point.platform.income, full.paid + full.platform.income) &&
+    unchanged(point.withheld + point.platform.tax, full.withheld + full.platform.tax);
+  const yearLabel = year < current ? 'Расчёт за ' + year + ' год' : 'Прогноз на конец года';
   return (
-    <View style={st.sheet}>
-      <StatusBar barStyle="dark-content" />
-      <View style={st.grabber} />
-      {/* nestedScrollEnabled обязателен в formSheet на Android (см. balance-adjust). */}
-      <ScrollView
-        nestedScrollEnabled
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: insets.bottom + tokens.spacing.lg }}
-      >
-        {isAgentYear(year) || year < nowYear ? <YearCalc year={year} /> : <CurrentOldYear />}
-        <Text style={st.disclaimer}>Считается по вашим активам. Это оценка, а не официальный расчёт ФНС.</Text>
-      </ScrollView>
-    </View>
-  );
-}
+    <ScreenBackground>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{
+        paddingTop: tokens.spacing.screenTop, paddingHorizontal: tokens.spacing.screenH, paddingBottom: insets.bottom + 40,
+      }}>
+        <SubHeader title="Налоги" right={
+          <Pressable accessibilityLabel="Настройки налога" hitSlop={10} onPress={() => router.push('/settings/tax')}>
+            <MaterialIcons name="tune" size={22} color={tokens.accent.base} />
+          </Pressable>
+        } />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <SlidingChipTabs items={years.map(y => ({ key: String(y), label: String(y) }))} value={String(year)}
+            onChange={y => selectYear(Number(y))} trackStyle={st.tabs} chipStyle={st.chip}
+            pillColor={tokens.accent.light} textStyle={textRole.chip} textColorOff={hexToRgba(tokens.text.primary, 0.5)}
+            textColorOn={tokens.text.inverse} />
+        </ScrollView>
 
-/**
- * Год по шагам: от процентов до доплаты. Для 2027+ и для любого закрытого года.
- * Все числа — taxYear, поэтому совпадают с главной, аналитикой и историей.
- */
-function YearCalc({ year }: { year: number }) {
-  const { data } = useData();
-  const s = useMemo(() => analyticsSummary(data), [data]);
-  const ty = useMemo(() => taxYear(data, year), [data, year]);
-  const cur = data.settings.defaultCurrency;
-  const money = (v: number) => formatMoney(v, { currency: cur, kopecks: 'hide' });
-
-  const current = year === new Date().getFullYear();
-  const p = current ? ty.fact : ty.full;
-  const banks = useMemo(() => bankTaxRows(data, p), [data, p]);
-  const over = p.base > 0 || p.toPay >= 1 || (ty.agent && p.platform.income > 0);
-  const remain = Math.max(0, p.limit - p.paid);
-  const eta = current ? limitEta(remain, s.selfIncomePerDay, over) : null;
-  const owes = p.toPay >= 1;
-  const due = `до 1 декабря ${year + 1}`;
-  const highRate = Math.max(...ty.rates) > 13;
-
-  // Почему вообще есть доплата, если банки удержали: двойной лимит, ступень или оба.
-  const why = ty.agent && owes
-    ? [
-        banks.length > 1 ? 'Каждый банк видит только свои проценты и вычитает лимит целиком. ФНС сложит всё и вычтет его один раз.' : null,
-        highRate ? 'Банк не знает о других ваших доходах и берёт налог по меньшей ставке. Разницу досчитает ФНС.' : null,
-      ].filter(Boolean).join(' ')
-    : '';
-
-  return (
-    <>
-      <Text style={st.title}>Налог на проценты</Text>
-      <Text style={st.subtitle}>{current ? `С 1 января ${year} года по сегодня` : `За ${year} год`}</Text>
-
-      <View style={[st.panel, { backgroundColor: hexToRgba(tokens.accent.base, 0.05) }]}>
-        <Text style={st.heroLabel}>
-          {!over ? (current ? 'Осталось без налога' : 'Налога нет') : owes ? `${current ? '~ ' : ''}Доплатить ${due}` : `Налог за ${year} год`}
-        </Text>
-        <Text style={[st.hero, over && { color: tokens.value.tax }]} numberOfLines={1} adjustsFontSizeToFit>
-          {money(!over ? (current ? remain : 0) : owes ? p.toPay : p.withheld + (ty.agent ? p.platform.tax : 0))}
-        </Text>
-        {eta ? <Text style={st.heroHint}>{limitEtaUntil(eta)}</Text> : null}
-        {over && !owes && ty.agent ? <Text style={st.heroHint}>По оценке доплаты нет</Text> : null}
-      </View>
-
-      <Panel tint={tokens.accent.base} icon="calculator-variant-outline" title="Как посчитали" column>
-        <Step label={ty.agent ? 'Проценты по всем банкам' : 'Проценты за год'} value={money(p.paid)} />
-        <Step label={`Лимит на ${year} год`} value={`− ${money(p.limit)}`} />
-        {!!p.carry && <Step label="Льгота прошлых лет" value={money(p.carry)} />}
-        {ty.agent && p.platform.income > 0 && <Step label="ЦФА и купоны" value={money(p.platform.income)} />}
-        <Step label="Облагается" value={money(p.base + (ty.agent ? p.platform.income : 0))} strong />
-        <Step label={`Налог ${formatRates(ty.rates)}`} value={money(p.tax + (ty.agent ? p.platform.tax : 0))} />
-        {ty.agent && p.platform.tax > 0 && <Step label="Удержание площадок (оценка)" value={money(p.platform.tax)} />}
-        {ty.agent ? <Step label="Удержали банки" value={p.withheld >= 0.5 ? `− ${money(p.withheld)}` : money(0)} /> : null}
-        <Step label={`${current ? '~ ' : ''}Доплатить ${due}`} value={money(p.toPay)} strong />
-        {ty.agent && p.withheld > p.tax + 0.01 && <Text style={st.note}>Удержания могут превышать расчётный налог. Сверьте итог с ФНС. Возврат в капитал не зачислен.</Text>}
-        {data.assets.some(a => a.currency !== 'RUB') && <Text style={st.note}>Валютный доход оценён приблизительно. Для проверки нужен курс ЦБ на дату каждой выплаты.</Text>}
-        {ty.agent && <Text style={st.note}>Перенос лимита рассчитан только для отдельного длинного вклада без других вкладов в прошлые годы. Удержания по купонам и ЦФА оценены по ставке 13%. Не дублируйте эти доходы в прочем доходе.</Text>}
-        {why ? <Text style={[st.note, st.why]}>{why}</Text> : null}
-        {!ty.agent && owes ? <Text style={[st.note, st.why]}>ФНС пришлёт уведомление.</Text> : null}
-      </Panel>
-
-      {ty.agent && banks.length > 0 ? (
-        <Panel tint={tokens.value.tax} icon="bank-outline" title="По банкам" column>
-          {banks.map((b, i) => (
-            <View key={b.id} style={[st.bankRow, i > 0 && st.bankSep]}>
-              <OrgLogo color={b.org?.color ?? tokens.accent.base} logo={b.org?.logo} imageUri={b.org?.customImageUri} size={26} radius={8} />
-              <View style={st.bankName}>
-                <Text style={st.bankTitle} numberOfLines={1}>{b.name}</Text>
-                <Text style={st.colLabel} numberOfLines={1}>выплатил {money(b.paid)}</Text>
-              </View>
-              <Text style={st.bankValue} numberOfLines={1}>удержал {money(b.withheld)}</Text>
-            </View>
-          ))}
-        </Panel>
-      ) : null}
-
-      {current ? (
-        <Panel tint={tokens.semantic.warning} icon="calendar-month-outline" title="Прогноз на конец года">
-          <Col label="~ налог" value={money(ty.full.tax + (ty.agent ? ty.full.platform.tax : 0))} />
-          <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.semantic.warning, 0.2) }]} />
-          <Col label="~ удержат банки" value={money(ty.full.withheld)} />
-          <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.semantic.warning, 0.2) }]} />
-          <Col label="~ доплатить" value={money(ty.full.toPay)} />
-        </Panel>
-      ) : null}
-
-      {ty.full.platform.tax >= 1 ? (
-        <Panel tint={tokens.category.dfa} icon="certificate-outline" title={ty.agent ? 'ЦФА и купоны · оценка удержаний' : 'Налог удержала площадка (не входит в лимит)'}>
-          {current ? (
-            <>
-              <Col label="Налог на сегодня" value={money(p.platform.tax)} />
-              <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.category.dfa, 0.18) }]} />
-              <Col label="~ за год" value={money(ty.full.platform.tax)} />
-            </>
-          ) : (
-            <>
-              <Col label="Доход" value={money(p.platform.income)} />
-              <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.category.dfa, 0.18) }]} />
-              <Col label="Налог" value={money(p.platform.tax)} />
-            </>
+        <Card style={st.card}>
+          <Text style={st.note}>{heroDue ? (year < current ? 'К доплате по расчёту' : 'Прогноз доплаты в ФНС') : 'Остаток общего лимита'}</Text>
+          <Text style={[st.hero, heroDue && full.toPay > 0 && { color: tokens.value.tax }]} numberOfLines={1} adjustsFontSizeToFit>
+            {money(heroDue ? full.toPay : remain)}
+          </Text>
+          {!future && (
+            <Pressable style={st.row} onPress={() => openDatePicker({ title: 'Выплаты по выбранную дату', value: selected,
+              minDate: start, maxDate, onPick: setAsOf })}>
+              <Text style={st.link}>{edge === start ? 'На начало года' : 'Выплаты по ' + formatDateFull(selected)}</Text>
+              <MaterialIcons name="calendar-today" size={17} color={tokens.accent.base} />
+            </Pressable>
           )}
-        </Panel>
-      ) : null}
-    </>
-  );
-}
+          {!future && <>
+            <Step label="Доход до налога" value={money(point.paid + point.platform.income)} />
+            <Step label="Удержано · оценка" value={money(point.withheld + point.platform.tax)} />
+          </>}
+          {!atEnd && !future && <View style={st.sep} />}
+          {!atEnd && !sameTotals && <>
+            <Text style={st.title}>{yearLabel}</Text>
+            <Step label="Доход до налога" value={money(full.paid + full.platform.income)} />
+            <Step label="Удержания за год" value={money(full.withheld + full.platform.tax)} />
+          </>}
+          {!atEnd && sameTotals && <Text style={st.note}>{year < current ? 'До конца года суммы не изменились.' : 'По прогнозу суммы до конца года не изменятся.'}</Text>}
+          {!heroDue && <Step label="Прогноз доплаты в ФНС" value={money(full.toPay)} />}
+          <Text style={st.note}>Срок уплаты за {year} год — до {formatDateFull(annual.dueDate)}. Сумму и статус платежа проверьте в уведомлении ФНС.</Text>
+          <Pressable style={st.row} onPress={() => setExpanded(v => !v)} accessibilityRole="button" accessibilityState={{ expanded }}>
+            <Text style={st.link}>Как рассчитан налог за {year} год</Text>
+            <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={20} color={tokens.accent.base} />
+          </Pressable>
+          {expanded && <>
+            <Step label="Проценты в расчёте" value={money(full.paid)} />
+            <Step label={annual.limitEstimated ? 'Общий лимит · оценка' : 'Общий лимит'} value={money(full.limit)} />
+            {!!full.carry && <Step label="Перенос прошлых лет" value={money(full.carry)} />}
+            <Step label="Проценты сверх лимита" value={money(full.base)} />
+            {full.platform.income > 0 && <>
+              <Step label="Доход вне лимита" value={money(full.platform.income)} />
+              <Step label="Удержания площадок" value={money(full.platform.tax)} />
+            </>}
+            <Step label={'НДФЛ · ' + rates} value={money(full.tax + full.platform.tax)} />
+          </>}
+          {full.withheld > full.tax + 0.01 && <Text style={st.note}>Удержано больше расчётного налога. Возможный возврат уточните в ФНС.</Text>}
+        </Card>
 
-/** Шаг расчёта: подпись слева, число справа. */
-function Step({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
-  return (
-    <View style={st.step}>
-      <Text style={[st.stepLabel, strong && st.stepStrong]} numberOfLines={1}>{label}</Text>
-      <Text style={[st.stepValue, strong && st.stepStrong]} numberOfLines={1}>{value}</Text>
-    </View>
-  );
-}
+        {previous && previous.full.toPay >= 0.5 && previous.dueDate >= today && (
+          <Pressable accessibilityRole="button" onPress={() => selectYear(previous.year)}>
+            <Card style={st.card}>
+              <View style={st.row}>
+                <Text style={st.label}>За {previous.year} год до {formatDateFull(previous.dueDate)}</Text>
+                <Text style={st.amount}>{money(previous.full.toPay)}</Text>
+                <MaterialIcons name="chevron-right" size={18} color={tokens.text.tertiary} />
+              </View>
+              <Text style={st.note}>Расчётная доплата за прошлый год. Оплата по уведомлению здесь не отслеживается.</Text>
+            </Card>
+          </Pressable>
+        )}
 
-/** Текущий год по старым правилам (до 2026 включительно). */
-function CurrentOldYear() {
-  const { data } = useData();
-  const s = useMemo(() => analyticsSummary(data), [data]);
-  const cur = data.settings.defaultCurrency;
-  const money = (v: number) => formatMoney(v, { currency: cur, kopecks: 'hide' });
-
-  const year = new Date().getFullYear();
-  const limit = taxFreeLimitOf(data, year);
-  const over = s.selfAccrued > limit;
-  const remainNow = Math.max(0, limit - s.selfAccrued);
-  const eta = limitEta(remainNow, s.selfIncomePerDay, over);
-  const etaRow = eta ? limitEtaRow(eta) : null;
-  const overYear = s.selfAnnual - limit;
-  const withheldLeft = Math.max(0, s.taxAccruedWithheld - s.taxPaidYear);
-  const hasWithheld = s.taxAccruedWithheld > 0.5 || s.taxPaidYear > 0.5;
-  const hasForecast = !!etaRow || overYear > 0.5;
-
-  return (
-    <>
-      <Text style={st.title}>Необлагаемый лимит</Text>
-      <Text style={st.subtitle}>Лимит на процентный доход в {year} году</Text>
-
-      {/* Факт. Герой тот же, что на карточке главной, — чтобы шит открывался
-          «продолжением» числа, а не новой сущностью. */}
-      <View style={[st.panel, { backgroundColor: hexToRgba(tokens.accent.base, 0.05) }]}>
-        <Text style={st.heroLabel}>{over ? 'Сверх лимита' : 'Осталось без налога'}</Text>
-        <Text style={[st.hero, over && { color: tokens.value.outflow }]} numberOfLines={1} adjustsFontSizeToFit>
-          {money(over ? s.selfAccrued - limit : remainNow)}
-        </Text>
-        {eta && !over ? <Text style={st.heroHint}>{limitEtaUntil(eta)}</Text> : null}
-        <View style={[st.sep, { backgroundColor: hexToRgba(tokens.accent.base, 0.12) }]} />
-        <View style={st.cols}>
-          <Col label="Использовано" value={money(s.selfAccrued)} />
-          <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.accent.base, 0.12) }]} />
-          <Col label={`Лимит на ${year} год`} value={money(limit)} />
-        </View>
-      </View>
-
-      {hasForecast ? (
-        <Panel
-          tint={tokens.semantic.warning}
-          icon="calendar-month-outline"
-          title="Прогноз на конец года"
-        >
-          {etaRow ? <Col label={etaRow.label} value={etaRow.value} small /> : null}
-          {overYear > 0.5 ? (
-            <>
-              <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.semantic.warning, 0.2) }]} />
-              <Col label="~ сверх лимита за год" value={money(overYear)} />
-              <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.semantic.warning, 0.2) }]} />
-              <Col
-                label="~ налог в ФНС"
-                value={money(s.taxYearSelf)}
-                note={`по ставке ${formatPercent(data.params.taxRate)}`}
-              />
-            </>
-          ) : null}
-        </Panel>
-      ) : null}
-
-      {hasWithheld ? (
-        <Panel
-          tint={tokens.value.tax}
-          icon="bank-outline"
-          title="Налог удержит банк (не входит в лимит)"
-        >
-          <Col label="Уже удержано" value={money(s.taxPaidYear)} note={`Удержано с начала ${year} года.`} />
-          <View style={[st.colSep, { backgroundColor: hexToRgba(tokens.value.tax, 0.18) }]} />
-          <Col label="Ещё удержат" value={money(withheldLeft)} note="С того, что уже начислено, — при выводе." />
-        </Panel>
-      ) : null}
-
-      <Panel tint={tokens.semantic.positive} icon="percent" title="Как это работает?" column>
-        <Text style={st.note}>
-          Лимит — 1 млн ₽ × максимальная ключевая ставка года, сейчас это {money(limit)}. С 1 января
-          считается заново. Процентный доход сверх лимита облагается НДФЛ {formatPercent(data.params.taxRate)}:
-          банк его не удерживает, ФНС пришлёт уведомление. Налог с дохода, который в лимит не входит,
-          удерживают автоматически при выводе.
-        </Text>
-      </Panel>
-    </>
-  );
-}
-
-/** Плашка со своим оттенком, иконкой и заголовком. */
-function Panel({
-  tint,
-  icon,
-  title,
-  column,
-  children,
-}: {
-  tint: string;
-  icon: string;
-  title: string;
-  column?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <View style={[st.panel, { backgroundColor: hexToRgba(tint, 0.08) }]}>
-      <View style={st.head}>
-        <View style={[st.iconBox, { backgroundColor: hexToRgba(tint, 0.16) }]}>
-          <MaterialCommunityIcons name={icon as never} size={16} color={tint} />
-        </View>
-        <Text style={st.headTitle} numberOfLines={2}>{title}</Text>
-      </View>
-      <View style={column ? undefined : st.cols}>{children}</View>
-    </View>
-  );
-}
-
-/** Колонка «подпись → значение (→ сноска)». */
-function Col({
-  label,
-  value,
-  note,
-  small,
-}: {
-  label: string;
-  value: string;
-  note?: string;
-  small?: boolean;
-}) {
-  return (
-    <View style={st.col}>
-      <Text style={st.colLabel} numberOfLines={2}>{label}</Text>
-      <Text style={[st.colValue, small && st.colValueSmall]} numberOfLines={2}>{value}</Text>
-      {note ? <Text style={st.colNote} numberOfLines={3}>{note}</Text> : null}
-    </View>
+        {agent ? <>
+          <Text style={st.section}>Лимиты по банкам</Text>
+          <Text style={st.note}>Каждый банк удерживает 13% с процентов сверх {money(full.limit)}{annual.limitEstimated ? ' (предварительный лимит)' : ''}. ФНС применяет один общий лимит и прогрессивную шкалу. Доплата возможна, даже если ни один банк ничего не удержал.</Text>
+          {!banks.length && <Card style={st.card}><Text style={st.note}>В {year} году нет банковских выплат, которые расходуют лимит.</Text></Card>}
+          {banks.map(b => {
+            const crossed = b.crossing && b.crossing < edge;
+            const left = future ? Math.max(0, full.limit - b.annualPaid) : b.remaining;
+            const percent = full.limit > 0 ? Math.min(100, 100 * left / full.limit) : 0;
+            return (
+              <Card key={b.org.id} style={st.card}>
+                <View style={st.row}>
+                  <OrgLogo color={b.org.color} logo={b.org.logo} imageUri={b.org.customImageUri} size={26} radius={8} />
+                  <Text style={[st.title, { flex: 1 }]}>{b.org.name}</Text>
+                  <Text style={st.amount}>{future ? 'Остаток к концу года · ' + money(left) :
+                    left < 0.005 ? 'Лимит исчерпан' : 'Осталось ' + money(left)}</Text>
+                </View>
+                <View style={st.track}><View style={[st.fill, { width: `${percent}%` }]} /></View>
+                {!future && <>
+                  <Step label="Проценты до налога" value={money(b.paid)} />
+                  {b.held > 0 && <Step label="Удержано · оценка" value={money(b.held)} />}
+                </>}
+                {!atEnd && !sameTotals && <>
+                  {(future || !unchanged(b.annualPaid, b.paid)) && <Step label={year < current ? 'Проценты за год' : 'Прогноз процентов'} value={money(b.annualPaid)} />}
+                  {b.annualHeld > 0 && (future || !unchanged(b.annualHeld, b.held)) && <Step label={year < current ? 'Удержано за год' : 'Прогноз удержаний за год'} value={money(b.annualHeld)} />}
+                </>}
+                <Text style={st.note}>{b.crossing
+                  ? (crossed || year < current ? 'Превышение лимита · ' : 'Прогноз превышения · ') + formatDateFull(b.crossing)
+                  : year < current ? 'За год лимит не превышен' : 'До конца года превышение не прогнозируется'}</Text>
+              </Card>
+            );
+          })}
+          <Text style={st.foot}>Для лимита берётся максимальная ключевая ставка на первое число каждого месяца за {year - 1} год × 1 млн ₽. Вклады и счета объединены по площадке. Разные записи одного банка автоматически не объединяются.</Text>
+          {hasUnknownBank && <Text style={st.foot}>Часть вкладов оформлена через площадки без привязки к банку. Они входят в общий расчёт, но банк для них не определён.</Text>}
+        </> : <Text style={st.foot}>За {year} год действует общий лимит. Банки ещё не удерживают НДФЛ с процентов. Налоговая рассчитывает его по итогам года.</Text>}
+        <Text style={st.foot}>Учтены выплаты, входящие в расчёт налога. Если удержание не подтверждено, показана оценка. Прогноз учитывает текущие договоры, ставки и записанные операции.</Text>
+        {full.platform.income > 0 && <Text style={st.foot}>Купоны и ЦФА не расходуют лимит. Удержание площадки оценочное. Не включайте эти суммы повторно в прочий доход.</Text>}
+        {data.assets.some(a => a.currency !== 'RUB') && <Text style={st.foot}>Для валютных выплат оценка приблизительная. Сверьте курс ЦБ на дату выплаты.</Text>}
+        {agent && <Text style={st.foot}>Перенос лимита рассчитан для одного длинного вклада без других вкладов в прошлые годы.</Text>}
+      </ScrollView>
+    </ScreenBackground>
   );
 }
 
 const st = StyleSheet.create({
-  sheet: { flex: 1, backgroundColor: tokens.surface.white, paddingHorizontal: tokens.spacing.sheet, paddingTop: 8 },
-  grabber: { width: 40, height: 4, borderRadius: tokens.radius.grabber, backgroundColor: '#E5E8EE', alignSelf: 'center', marginBottom: 14 },
-  title: { fontFamily: font.semibold, fontSize: 20, lineHeight: 22, letterSpacing: -0.2, color: tokens.text.primary },
-  subtitle: { fontSize: tokens.typography.label, lineHeight: 17, color: tokens.text.tertiary, marginTop: 4, marginBottom: tokens.spacing.lg },
-
-  panel: { borderRadius: tokens.radius.lg, paddingHorizontal: tokens.spacing.lg, paddingVertical: tokens.spacing.lg, marginBottom: tokens.spacing.tight },
-  head: { flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.sm, marginBottom: tokens.spacing.md },
-  iconBox: { width: 28, height: 28, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  headTitle: { flexShrink: 1, fontSize: tokens.typography.label, lineHeight: 17, fontWeight: '600', color: tokens.text.primary },
-
-  heroLabel: { fontSize: tokens.typography.label, lineHeight: 17, color: tokens.text.secondary },
-  hero: { fontSize: 30, lineHeight: 34, fontWeight: '700', color: tokens.text.primary, letterSpacing: -0.6, marginTop: 2 },
-  heroHint: { fontSize: tokens.typography.caption, lineHeight: 16, color: tokens.value.forecast, marginTop: 2 },
-  sep: { height: 1, marginVertical: tokens.spacing.md },
-
-  cols: { flexDirection: 'row', alignItems: 'flex-start' },
-  col: { flex: 1, minWidth: 0 },
-  colSep: { width: 1, alignSelf: 'stretch', marginHorizontal: tokens.spacing.md },
-  colLabel: { fontSize: tokens.typography.hint, lineHeight: 15, color: tokens.text.tertiary },
-  colValue: { fontSize: 17, lineHeight: 21, fontWeight: '600', color: tokens.text.primary, marginTop: 3 },
-  colValueSmall: { fontSize: 15, lineHeight: 19 },
-  colNote: { fontSize: 12, lineHeight: 15, color: tokens.text.tertiary, marginTop: 4 },
-
-  step: { flexDirection: 'row', justifyContent: 'space-between', gap: tokens.spacing.md, paddingVertical: 5 },
-  stepLabel: { ...textRole.rowTitle, fontFamily: font.regular, color: tokens.text.secondary, flexShrink: 1 },
-  stepValue: { ...textRole.rowTitle },
-  stepStrong: { fontFamily: font.semibold, color: tokens.text.primary },
-  why: { marginTop: tokens.spacing.sm },
-  bankRow: { flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.md, paddingVertical: tokens.spacing.tight },
-  bankSep: { borderTopWidth: 1, borderTopColor: tokens.surface.hairline },
-  bankName: { flex: 1, minWidth: 0 },
-  bankTitle: { ...textRole.rowTitle },
-  bankValue: { ...textRole.rowTitle },
-
-  note: { fontSize: 13, lineHeight: 18, color: tokens.text.secondary },
-  disclaimer: { ...textRole.rowSubtitle, lineHeight: 16, marginTop: tokens.spacing.xs, paddingHorizontal: tokens.spacing.lg },
+  tabs: { alignSelf: 'flex-start', gap: 2, padding: 1, borderRadius: tokens.radius.pill, backgroundColor: tokens.surface.tabOff },
+  chip: { alignItems: 'center', justifyContent: 'center', height: 25, paddingHorizontal: tokens.spacing.tight, borderRadius: tokens.radius.pill },
+  card: { marginTop: tokens.spacing.md },
+  hero: { ...textRole.heroValueSm, color: tokens.text.primary, letterSpacing: -0.6, marginTop: 2 },
+  section: { ...textRole.sectionTitle, marginTop: tokens.spacing.xl, marginBottom: tokens.spacing.sm },
+  title: { ...textRole.rowTitle, fontFamily: font.semibold },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing.sm, paddingVertical: 5 },
+  label: { ...textRole.rowTitle, fontFamily: font.regular, color: tokens.text.secondary, flex: 1 },
+  amount: { ...textRole.rowTitle, flexShrink: 1, maxWidth: '55%' },
+  note: { fontSize: 13, lineHeight: 15, color: tokens.text.secondary },
+  foot: { ...textRole.rowSubtitle, lineHeight: 17, marginTop: tokens.spacing.md },
+  link: { ...textRole.rowSubtitle, color: tokens.accent.base },
+  sep: { height: 1, backgroundColor: tokens.surface.hairline, marginVertical: tokens.spacing.md },
+  track: { height: 8, borderRadius: 4, backgroundColor: hexToRgba(tokens.value.tax, 0.12), overflow: 'hidden', marginVertical: tokens.spacing.sm },
+  fill: { height: 8, borderRadius: 4, backgroundColor: tokens.value.tax },
 });

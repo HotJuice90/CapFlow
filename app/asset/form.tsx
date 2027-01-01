@@ -376,12 +376,12 @@ export default function AssetFormScreen() {
   const onPlatform = alwaysPlatform || taxWithheldByBank;
 
   // Живой предрасчёт: для нового продукта собираем черновик инструмента на лету.
-  const previewInstrument: FinancialInstrument | undefined = existingInstrument ?? (productChosen
+  const previewInstrument = useMemo<FinancialInstrument | undefined>(() => existingInstrument ?? (productChosen
     ? {
         id: 'draft', organizationId: 'draft', name: productName.trim(), typeId: effectiveTypeId,
         behavior: behaviorFor(effectiveTypeId), capitalization: effectiveCapitalization, payoutPeriod,
       }
-    : undefined);
+    : undefined), [existingInstrument, productChosen, productName, effectiveTypeId, effectiveCapitalization, payoutPeriod]);
 
   const preview = useMemo(() => {
     if (!previewInstrument || amount === undefined || rate === undefined || !openDate) return null;

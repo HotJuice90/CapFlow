@@ -182,7 +182,14 @@ export interface PortfolioSummary {
   premiumToKeyRate: number;
 }
 
-export function portfolioSummary(data: AppData, now: Date = new Date()): PortfolioSummary {
+/** Для оценки срока до лимита нужен только текущий темп, без месячных прогнозов. */
+export function bankIncomePerDay(data: AppData, now: Date = new Date()): number {
+  return buildAssetViews(data, now).reduce((sum, v) =>
+    isPlatformTaxed(v.asset, v.instrument, now.getFullYear()) ? sum
+      : sum + convert(v.derived.incomePerDay, v.asset.currency, data), 0);
+}
+
+export function portfolioTotals(data: AppData, now: Date = new Date()) {
   const views = buildAssetViews(data, now);
   let workingCapital = 0;
   let incomePerDay = 0;
@@ -198,22 +205,26 @@ export function portfolioSummary(data: AppData, now: Date = new Date()): Portfol
     weightedRate += v.derived.currentRate * cap;
   }
 
+  const avgRate = workingCapital > 0 ? weightedRate / workingCapital : 0;
+
+  return {
+    workingCapital,
+    incomePerDay,
+    avgRate,
+    keyRate: data.params.keyRate,
+    premiumToKeyRate: avgRate - data.params.keyRate,
+  };
+}
+
+export function portfolioSummary(data: AppData, now: Date = new Date()): PortfolioSummary {
+  const totals = portfolioTotals(data, now);
   // Тот же движок, что и «Прогноз за месяц» на календаре (monthlyIncomeForecast) —
   // не incomePerDay×daysInMonth: та формула не видит скачков капитализации
   // внутри месяца, из-за чего числа на главной и на календаре расходились.
   const incomePerMonth = monthlyIncomeForecast(data, now.getFullYear(), now.getMonth())
     .reduce((sum, d) => sum + d.total, 0);
 
-  const avgRate = workingCapital > 0 ? weightedRate / workingCapital : 0;
-
-  return {
-    workingCapital,
-    incomePerDay,
-    incomePerMonth,
-    avgRate,
-    keyRate: data.params.keyRate,
-    premiumToKeyRate: avgRate - data.params.keyRate,
-  };
+  return { ...totals, incomePerMonth };
 }
 
 function typeLabel(typeId: string): string {
@@ -660,7 +671,7 @@ export function analyticsSummary(data: AppData, now: Date = new Date()): Analyti
   let incomePerYear = 0;
   let accrued = 0;
   let weightedRate = 0;
-  let selfIncomePerDay = 0;
+  const selfIncomePerDay = bankIncomePerDay(data, now);
   // Доход по группам «удержит банк сам» / «доплатить самому» — это 2 разных
   // правовых режима (см. calcAssetTax), общий необлагаемый лимит делят между
   // собой только активы «доплатить самому»; «удержит банк» считается отдельно,
@@ -676,7 +687,6 @@ export function analyticsSummary(data: AppData, now: Date = new Date()): Analyti
     const incDay = convert(v.derived.incomePerDay, c, data);
     totalCapital += cap;
     incomePerDay += incDay;
-    if (!isPlatformTaxed(v.asset, v.instrument, now.getFullYear())) selfIncomePerDay += incDay;
     incomePerMonth += convert(v.derived.incomePerMonth, c, data);
     weightedRate += v.derived.currentRate * cap;
     if (!topInstrument || incDay > topInstrument.incomePerDay) {
@@ -1068,16 +1078,28 @@ export interface CalendarEvent {
 
 /** Сколько придёт в конце срока — то же число, что «придёт» на карточке актива. */
 function maturityAmount(view: AssetView, data: AppData, now: Date = new Date()): number {
-  return assetOutcome(view, data, isoDate(now), now).atMaturity ?? view.asset.amount;
+  // Календарю нужна только сумма на конец срока, без расчёта досрочного закрытия.
+  return termOutcome(view, data, now)?.atMaturity ?? view.asset.amount;
 }
 
 /** События, влияющие на капитал. MVP: окончание срочных (вклады, ЦФА). */
+const eventsCache = new WeakMap<AssetView[], CalendarEvent[]>();
+
 export function calendarEvents(data: AppData, now: Date = new Date()): CalendarEvent[] {
+  return calendarTerms(data, now).map(e => ({ ...e }));
+}
+
+// Дату и порядок событий знаем без расчёта суммы. На главной нужны
+// только сегодняшние выплаты и одна следующая, в календаре — весь список.
+function calendarTerms(data: AppData, now: Date): CalendarEvent[] {
   const views = buildAssetViews(data, now);
+  // buildAssetViews уже разделяет версии портфеля и календарные дни.
+  const cached = eventsCache.get(views);
+  if (cached) return cached;
   const out: CalendarEvent[] = [];
   for (const v of views) {
     if (v.instrument.behavior !== 'term' || !v.asset.endDate) continue;
-    const amount = maturityAmount(v, data, now);
+    let amount: number | undefined;
     out.push({
       date: v.asset.endDate.slice(0, 10),
       assetId: v.asset.id,
@@ -1085,13 +1107,15 @@ export function calendarEvents(data: AppData, now: Date = new Date()): CalendarE
       title: v.asset.title,
       typeId: v.instrument.typeId,
       color: v.organization.color,
-      amount,
-      amountBase: convert(amount, v.asset.currency, data),
+      get amount() { return amount ??= maturityAmount(v, data, now); },
+      get amountBase() { return convert(this.amount, v.asset.currency, data); },
       daysRemaining: v.derived.daysRemaining ?? 0,
       currency: v.asset.currency,
     });
   }
-  return out.sort((a, b) => a.date.localeCompare(b.date));
+  out.sort((a, b) => a.date.localeCompare(b.date));
+  eventsCache.set(views, out);
+  return out;
 }
 
 export interface PayoutEvent {
@@ -1287,21 +1311,7 @@ export function assetOutcome(view: AssetView, data: AppData, asOf: string, now: 
   const { tax, platform } = lifeTax(view, data, earned, asOfYear, now);
   const withheld = isPlatformTaxed(asset, instrument, asOfYear);
   const owedNow = Math.max(0, platform - taxPaid);
-  const capitalized = (asset.capitalization ?? instrument.capitalization) === 'capitalize';
-  const closingValue = (day: string, value: number, platformDue: number) => {
-    const year = Number(day.slice(0, 4));
-    if (capitalized && isAgentYear(year) && day === asset.endDate) return value;
-    const term = instrument.behavior === 'term';
-    const sent = term ? paidOutBeforeEnd({ ...asset, endDate: day }, instrument) : 0;
-    if (isPlatformTaxed(asset, instrument, year)) return value - sent - platformDue;
-    if (!isAgentYear(year)) return value - sent;
-    const [before, after] = paidIncomeSeries(asset, instrument, [day, addDays(day, 1)], day);
-    const gross = Math.max(0, after - before);
-    const settled = (!term || capitalized) && payoutBoundaryDates(asset, instrument, day).includes(day);
-    const adjusted = data.assets.map(a => a.id === asset.id ? { ...asset, closedDate: day, status: 'closed' as const } : a);
-    const held = settled ? 0 : payoutTax({ ...data, assets: adjusted }, asset, instrument, day, gross, now);
-    return Math.max(0, value - sent - held);
-  };
+  const closingValue = closingCalculator(view, data, now);
 
   const outcome: AssetOutcome = {
     invested: derived.invested,
@@ -1319,22 +1329,51 @@ export function assetOutcome(view: AssetView, data: AppData, asOf: string, now: 
   };
 
   if (asset.endDate && derived.incomeTotalTerm !== undefined) {
-    const endYear = parseInt(asset.endDate.slice(0, 4), 10);
-    const term = lifeTax(view, data, derived.incomeTotalTerm, endYear, now, true);
+    const result = termOutcome(view, data, now)!;
     outcome.termIncome = derived.incomeTotalTerm;
-    outcome.termTax = term.tax;
-    // Выплаченное раньше уже ушло на карту: в последний день придёт тело и
-    // последняя выплата. Площадка удержит налог тоже только с неё.
-    const sent = paidOutBeforeEnd(asset, instrument);
-    const lastTax = sent > 0
-      ? term.platform * Math.max(0, 1 - sent / derived.incomeTotalTerm)
-      : Math.max(0, term.platform - taxPaid);
-    outcome.atMaturity = closingValue(asset.endDate, derived.maturityValue ?? asset.amount + derived.incomeTotalTerm, lastTax);
+    outcome.termTax = result.tax;
+    outcome.atMaturity = result.atMaturity;
     if (isAgentYear(asOfYear) && asOf >= asset.endDate && (asset.status === 'active' || asset.closedPayout === undefined)) {
       outcome.payout = outcome.atMaturity;
     }
   }
   return outcome;
+}
+
+function closingCalculator({ asset, instrument }: AssetView, data: AppData, now: Date) {
+  const capitalized = (asset.capitalization ?? instrument.capitalization) === 'capitalize';
+  const closingValue = (day: string, value: number, platformDue: number) => {
+    const year = Number(day.slice(0, 4));
+    if (capitalized && isAgentYear(year) && day === asset.endDate) return value;
+    const term = instrument.behavior === 'term';
+    const sent = term ? paidOutBeforeEnd({ ...asset, endDate: day }, instrument) : 0;
+    if (isPlatformTaxed(asset, instrument, year)) return value - sent - platformDue;
+    if (!isAgentYear(year)) return value - sent;
+    const [before, after] = paidIncomeSeries(asset, instrument, [day, addDays(day, 1)], day);
+    const gross = Math.max(0, after - before);
+    const settled = (!term || capitalized) && payoutBoundaryDates(asset, instrument, day).includes(day);
+    const adjusted = data.assets.map(a => a.id === asset.id ? { ...asset, closedDate: day, status: 'closed' as const } : a);
+    const held = settled ? 0 : payoutTax({ ...data, assets: adjusted }, asset, instrument, day, gross, now);
+    return Math.max(0, value - sent - held);
+  };
+  return closingValue;
+}
+
+function termOutcome(view: AssetView, data: AppData, now: Date) {
+  const { asset, instrument, derived } = view;
+  if (!asset.endDate || derived.incomeTotalTerm === undefined) return undefined;
+  const taxPaid = (asset.balanceAdjustments ?? []).reduce((sum, a) => sum + (a.taxWithheld ?? 0), 0);
+  const closingValue = closingCalculator(view, data, now);
+  const endYear = parseInt(asset.endDate.slice(0, 4), 10);
+  const term = lifeTax(view, data, derived.incomeTotalTerm, endYear, now, true);
+  // Выплаченное раньше уже ушло на карту: в последний день придёт тело и
+  // последняя выплата. Площадка удержит налог тоже только с неё.
+  const sent = paidOutBeforeEnd(asset, instrument);
+  const lastTax = sent > 0
+    ? term.platform * Math.max(0, 1 - sent / derived.incomeTotalTerm)
+    : Math.max(0, term.platform - taxPaid);
+  const atMaturity = closingValue(asset.endDate, derived.maturityValue ?? asset.amount + derived.incomeTotalTerm, lastTax);
+  return { tax: term.tax, atMaturity };
 }
 
 /**
@@ -1504,7 +1543,7 @@ export function eventsToday(data: AppData, now: Date = new Date()): (NearestEven
   const viewById = new Map(buildAssetViews(data, now).map((v) => [v.asset.id, v]));
   const out: (NearestEvent & { amountBase: number })[] = [];
 
-  for (const e of calendarEvents(data, now)) {
+  for (const e of calendarTerms(data, now)) {
     if (e.date !== today) continue;
     out.push({
       kind: 'maturity',
@@ -1553,6 +1592,15 @@ export function nearestEvent(data: AppData, now: Date = new Date()): NearestEven
  * окончание идёт раньше выплаты: за ним следует решение, за выплатой — нет.
  */
 export function upcomingEvents(data: AppData, now: Date = new Date(), limit = 3): NearestEvent[] {
+  return rankedEvents(data, now, limit).map(e => ({ ...e }));
+}
+
+export function nextFocusEvent(data: AppData, hideToday: boolean, now = new Date()): NearestEvent | null {
+  const event = rankedEvents(data, now, 20).find(e => !hideToday || e.kind === 'overdue' || e.daysRemaining !== 0);
+  return event ? { ...event } : null;
+}
+
+function rankedEvents(data: AppData, now: Date, limit: number): NearestEvent[] {
   const today = isoDate(now);
   const viewById = new Map(buildAssetViews(data, now).map((v) => [v.asset.id, v]));
 
@@ -1582,14 +1630,14 @@ export function upcomingEvents(data: AppData, now: Date = new Date(), limit = 3)
   // Просроченные — отдельным проходом и с приоритетом: обычный `take`
   // отбрасывает всё, что раньше сегодня, а тут прошедшая дата и есть суть.
   const overdue: NearestEvent[] = [];
-  for (const e of calendarEvents(data, now)) {
+  for (const e of calendarTerms(data, now)) {
     if (e.date >= today) continue;
     const candidate: NearestEvent = {
       kind: 'overdue',
       date: e.date,
       assetId: e.assetId,
       name: e.title || e.instrumentName,
-      amount: e.amount,
+      get amount() { return e.amount; },
       currency: e.currency,
       daysRemaining: -diffDays(parseLocal(e.date), now),
       progress: 1,
@@ -1597,13 +1645,13 @@ export function upcomingEvents(data: AppData, now: Date = new Date(), limit = 3)
     overdue.push(candidate);
   }
 
-  for (const e of calendarEvents(data, now)) {
+  for (const e of calendarTerms(data, now)) {
     take({
       kind: 'maturity',
       date: e.date,
       assetId: e.assetId,
       name: e.title || e.instrumentName,
-      amount: e.amount,
+      get amount() { return e.amount; },
       currency: e.currency,
       daysRemaining: e.daysRemaining,
       progress: elapsed(
@@ -1679,7 +1727,11 @@ export function monthlyIncomeForecast(data: AppData, year: number, month: number
   // calculate на каждый день месяца — тот же квадрат, что был в целях.
   const monthDays: Date[] = [];
   for (let d = 1; d <= daysInMonth; d++) monthDays.push(new Date(year, month, d));
-  const series = items.map(({ asset, instrument }) => accrualSeries(asset, instrument, monthDays, capPlan(data, asset, year)));
+  const series = items.map(({ asset, instrument, openDate, closedAt }) => {
+    if (openDate > monthDays[daysInMonth - 1] || (closedAt && closedAt <= monthDays[0]) ||
+        (asset.endDate && parseLocal(asset.endDate) < monthDays[0])) return [];
+    return accrualSeries(asset, instrument, monthDays, capPlan(data, asset, year));
+  });
 
   for (let d = 1; d <= daysInMonth; d++) {
     const day = monthDays[d - 1];

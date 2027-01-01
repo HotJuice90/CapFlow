@@ -296,7 +296,11 @@ function buildRealisations(
     const end = asset.endDate && asset.endDate < untilIso ? asset.endDate : untilIso;
     const dates = payoutBoundaryDates({ ...asset, payoutPeriod: period }, instrument, end);
     if (period === 'daily') {
-      for (let d = addDays(asset.openDate, 1); d <= end; d = addDays(d, 1)) dates.push(d);
+      // Границы ежедневной капитализации — последовательные индексы дней.
+      const last = dayIndex(end);
+      const daily: Realisation[] = [];
+      for (let idx = dayIndex(asset.openDate) + 1; idx <= last; idx++) daily.push({ idx, action: 'skip' });
+      return daily;
     }
     if (asset.endDate && end === asset.endDate && !dates.includes(end)) dates.push(end);
     return dates.map(date => ({ idx: dayIndex(date), action: 'skip' }));
@@ -566,20 +570,38 @@ function walkAccrualAt(
 
 // Отдельный накопитель на каждый проход. Ставка применяется к валовой
 // выплате, НДФЛ уменьшает только тело следующего периода.
+const isoDays = new Map<number, string>();
+function calendarDay(idx: number): string {
+  const cached = isoDays.get(idx);
+  if (cached) return cached;
+  const iso = new Date(idx * 86400000).toISOString().slice(0, 10);
+  if (isoDays.size >= 20000) isoDays.clear();
+  isoDays.set(idx, iso);
+  return iso;
+}
+
 function capTax(asset: Asset, instrument: FinancialInstrument, limits?: Record<number, number>, plan?: CapPlan) {
   const paid = new Map<number, number>();
+  // Ставки и история неизменны в течение одного прохода по договору.
+  const annualLimits = new Map<number, number>();
+  const exemptions = new Map<number, boolean>();
   return (idx: number, gross: number) => {
-    const date = new Date(idx * 86400000).toISOString().slice(0, 10);
+    const date = calendarDay(idx);
     const year = Number(date.slice(0, 4));
     if (!isAgentYear(year) || gross <= 0) return 0;
     if (isPlatformTaxed(asset, instrument, year)) return gross * FLAT_RATE / 100;
-    if (exemptDeposit(asset, instrument, year)) return 0;
+    if (!exemptions.has(year)) exemptions.set(year, exemptDeposit(asset, instrument, year));
+    if (exemptions.get(year)) return 0;
     const cut = plan?.[year];
     if (cut) return gross * (date < cut.day ? 0 : date === cut.day ? cut.fraction : 1) * FLAT_RATE / 100;
     if (asset.currency !== 'RUB' && limits?.[year] === undefined) return 0;
     const before = paid.get(year) ?? 0;
     paid.set(year, before + gross);
-    const limit = limits?.[year] ?? taxFreeLimitForYear(KEY_RATE_HISTORY, year);
+    let limit = limits?.[year] ?? annualLimits.get(year);
+    if (limit === undefined) {
+      limit = taxFreeLimitForYear(KEY_RATE_HISTORY, year);
+      annualLimits.set(year, limit);
+    }
     return bankWithheld(year, before + gross, limit) - bankWithheld(year, before, limit);
   };
 }
@@ -627,6 +649,13 @@ export interface AccrualPoint {
  * Даты РАНЬШЕ открытия допустимы и дают нулевой доход с телом на открытии —
  * вызывающий код такие дни обычно отбрасывает сам.
  */
+// При ежедневной капитализации каждый день уже является границей движка.
+// Сохраняем эти же состояния для графиков и дат выплат. Не интерполируем
+// между границами других договоров. Версии активов/инструментов неизменяемы.
+const dailyStates = new WeakMap<Asset, Map<string, {
+  instrument: FinancialInstrument; rows: WalkState[];
+}>>();
+
 export function accrualSeries(
   asset: Asset,
   instrument: FinancialInstrument,
@@ -642,11 +671,30 @@ export function accrualSeries(
   const idx = dates.map((d) => dayIndex(d));
   const rateIdx = rates.map((p) => ({ idx: dayIndex(p.date), rate: p.rate }));
   const tier = tierOf(asset);
-  const realisations = buildRealisations(asset, instrument, mode, isoAny(dates[dates.length - 1]));
-  const pts = walkAccrualAt(timeline, rates, mode, payout, idx, tier, realisations, accrualStop(asset), capTax(asset, instrument, undefined, plan));
-
   const openIdx = dayIndex(asset.openDate);
   const endIdx = accrualStop(asset);
+  const last = idx[idx.length - 1];
+  const run = (samples: number[]) => walkAccrualAt(timeline, rates, mode, payout, samples, tier,
+    buildRealisations(asset, instrument, mode, isoAny(dates[dates.length - 1])),
+    endIdx, capTax(asset, instrument, undefined, plan));
+  let pts: WalkState[];
+  if (mode === 'capitalize' && payout === 'daily' && last - openIdx <= 3653 &&
+      idx[0] >= openIdx && (endIdx === undefined || last <= endIdx)) {
+    const key = JSON.stringify(plan ?? {});
+    let cache = dailyStates.get(asset);
+    if (!cache) dailyStates.set(asset, cache = new Map());
+    let hit = cache.get(key);
+    if (!hit || hit.instrument !== instrument || hit.rows.length <= last - openIdx) {
+      const rows = run(Array.from({ length: last - openIdx + 1 }, (_, i) => openIdx + i));
+      if (cache.size >= 4 && !hit) cache.clear();
+      hit = { instrument, rows };
+      cache.set(key, hit);
+    }
+    const { rows } = hit;
+    pts = idx.map(day => rows[day - openIdx]);
+  } else {
+    pts = run(idx);
+  }
   return idx.map((sampleIdx, k) => {
     const { balanceNow, accrued, realised } = pts[k];
     const rate = rateAtIdx(rateIdx, sampleIdx);
