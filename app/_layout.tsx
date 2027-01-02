@@ -9,6 +9,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
+import { ReminderSync } from '@/reminders/runtime';
 import { DataProvider } from '@/state/DataContext';
 import { AppDialogHost } from '@/lib/dialog';
 import { applyGlobalFont } from '@/theme/globalFont';
@@ -210,6 +211,7 @@ export default function RootLayout() {
               }}
             />
           </Stack>
+          <ReminderSync />
           <StatusBarMask />
           <AppDialogHost />
         </DataProvider>

@@ -35,9 +35,11 @@ export default function TaxScreen() {
   const ty = useMemo(() => taxYear(data, ruleYear), [data, ruleYear]);
   const high = params.incomeOver24 ?? params.taxRate > FLAT_RATE;
   // Зарплата, с которой вместе с процентами набегает 2,4 млн.
-  const baseRub = ty.full.base * effectiveRate(data, cur);
+  const baseRub = (ty.full.base + ty.full.platform.income) * effectiveRate(data, cur);
   const salaryFrom = Math.floor((SECOND_BRACKET_FROM - baseRub) / 12 / 1000) * 1000;
-  const basis = params.otherIncome?.basis ?? 'monthNet';
+  const income = params.otherIncome?.year === undefined || params.otherIncome.year === ruleYear
+    ? params.otherIncome : undefined;
+  const basis = income?.basis ?? 'monthNet';
   const limitKeyRate = maxKeyRateForYear(data.keyRateHistory, limitBaseYear(ruleYear));
 
   // ── 2026 год: прежние ставка и лимит. После срока уплаты за него — свёрнуто.
@@ -65,11 +67,11 @@ export default function TaxScreen() {
 
         <Text style={[styles.section, styles.sectionFirst]}>{ruleYear} год</Text>
         <Card>
-          <Text style={styles.question}>Доход за год вместе с процентами больше 2,4 млн ₽?</Text>
+          <Text style={styles.question}>Налоговая база за год больше 2,4 млн ₽?</Text>
           <Text style={styles.questionHint}>
             {salaryFrom > 0
               ? `Это зарплата примерно от ${formatMoney(salaryFrom, { currency: 'RUB', kopecks: 'hide' })} в месяц до налога`
-              : 'Одни проценты за год уже больше этой суммы'}
+              : 'Доходы портфеля уже превышают порог'}
           </Text>
           <Segmented
             value={high ? 'yes' : 'no'}
@@ -79,9 +81,9 @@ export default function TaxScreen() {
           {high ? (
             <View style={styles.income}>
               <NumberField
-                label="Доход кроме процентов"
-                hint="Можно не заполнять, тогда считаем по 15%"
-                value={params.otherIncome?.amount || undefined}
+                label="Доход вне портфеля"
+                hint="Для оценки текущей ставки. Без суммы прогноз за год начинается с 15%"
+                value={income?.amount || undefined}
                 suffix="₽"
                 grouped
                 onChange={(v) => void updateParams({ otherIncome: v ? { year: ruleYear, amount: v, basis } : undefined })}
@@ -89,12 +91,12 @@ export default function TaxScreen() {
               <Segmented
                 value={basis}
                 options={[{ label: 'В месяц на руки', value: 'monthNet' }, { label: 'За год до налога', value: 'yearGross' }]}
-                onChange={(v) => { tapBuzz(); void updateParams({ otherIncome: { year: ruleYear, amount: params.otherIncome?.amount ?? 0, basis: v } }); }}
+                onChange={(v) => { tapBuzz(); void updateParams({ otherIncome: { year: ruleYear, amount: income?.amount ?? 0, basis: v } }); }}
               />
             </View>
           ) : null}
           <View style={styles.factSep} />
-          <Fact label="Ставка на проценты" value={formatRates(ty.rates)} />
+          <Fact label="Прогноз ставок за год" value={formatRates(ty.rates)} />
           <Fact
             label={`Лимит на ${ruleYear} год`}
             value={`${ty.limitEstimated ? '~ ' : ''}${money(ty.full.limit)}`}

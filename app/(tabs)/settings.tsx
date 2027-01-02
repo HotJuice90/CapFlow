@@ -150,7 +150,8 @@ export default function SettingsScreen() {
           <SettingsRow icon="flag" color={tokens.semantic.positive} label="Цели" onPress={() => router.push('/settings/goals')} />
           <Divider />
           <SettingsRow icon="account-balance-wallet" color="#7143AE" label="Свободные деньги" onPress={() => router.push('/settings/capital')} />
-          {/* Уведомления — временно скрыты, экран не готов. Не удалять роут/строку, просто не рендерим. */}
+          <Divider />
+          <SettingsRow icon="notifications-none" color={tokens.accent.base} label="Уведомления" onPress={() => router.push('/settings/notifications')} />
         </Group>
 
         <Group title="Расчёты">

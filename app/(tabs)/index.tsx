@@ -37,7 +37,6 @@ import { useData } from '@/state/DataContext';
 import {
   buildAssetViews,
   portfolioTotals,
-  bankIncomePerDay,
   incomeRunRateSeries,
   freeCapitalBalance, iisCapital,
   analyticsSummary,
@@ -55,6 +54,8 @@ import { tokens, font, hexToRgba, textRole } from '@/theme';
 import { blockText } from '@/theme/blockText';
 import { formatMoney, formatPercent, formatRates } from '@/format';
 import { taxYear as taxYearOf } from '@/state/taxYear';
+import { taxPosition } from '@/state/taxPosition';
+import { addDays } from '@/calc/dayCount';
 import { formatDateShort, pluralDays } from '@/format/date';
 import { tapBuzz, successBuzz } from '@/lib/haptics';
 import { limitEta, limitEtaUntil } from '@/lib/taxLimit';
@@ -237,12 +238,13 @@ export default function HomeScreen() {
   const runRate = useMemo(() => incomeRunRateSeries(data, 30), [data]);
   // С 2027 года налог удерживают банки, а самому остаётся только доплата —
   // числа из taxYear, как во всех остальных экранах.
-  const ty = useMemo(() => taxYearOf(data, new Date().getFullYear()), [data]);
+  const today = addDays(new Date(), 0);
+  const ty = useMemo(() => taxYearOf(data, new Date().getFullYear()), [data, today]);
+  const position = useMemo(() => taxPosition(data, ty, ty.fact, today, new Date()), [data, ty, today]);
   // Для агентского режима факт уже рассчитан в taxYear. Месячные графики
   // и прогноз по каждому активу на главной не нужны.
   const legacy = useMemo(() => ty.agent ? undefined : analyticsSummary(data), [data, ty.agent]);
   const bankPaid = legacy?.selfAccrued ?? ty.fact.paid;
-  const bankDaily = useMemo(() => bankIncomePerDay(data), [data]);
   // Свёрнут по умолчанию: на главной нужен ответ «сколько без налога / сколько
   // доплатить», полоса и разбивка — по запросу.
   const [taxOpen, setTaxOpen] = useState(false);
@@ -434,23 +436,25 @@ export default function HomeScreen() {
   const taxBarPct = taxLimit > 0
     ? Math.max(0, Math.min(100, ((taxOver ? bankPaid - taxLimit : taxRemain) / taxLimit) * 100))
     : 0;
-  const taxEta = limitEta(taxRemain, bankDaily, taxOver);
+  // Не предсказываем дату по дневному начислению. Срок по фактическому
+  // графику выплат показываем на экране налогов без прохода taxCurve здесь.
+  const taxEta = legacy && limitEta(taxRemain, legacy.selfIncomePerDay, taxOver);
   const taxLimitEta = taxEta ? limitEtaUntil(taxEta) : null;
   // За вычетом уже уплаченного — то, что площадки ЕЩЁ спишут.
   const taxPaidYear = legacy?.taxPaidYear ?? 0;
   const taxWithheldRemaining = Math.max(0, (legacy?.taxAccruedWithheld ?? 0) - taxPaidYear);
-  const taxToPay = ty.fact.toPay;
+  const taxToPay = ty.agent ? position?.toPay ?? 0 : ty.fact.toPay;
   const taxOwes = !ty.agent || taxToPay >= 1;
   const taxOverLabel = !ty.agent
     ? `Доплатить до 1 декабря ${taxYear + 1}`
-    : taxOwes ? `~ Доплатить до 1 декабря ${taxYear + 1}` : `Налог за ${taxYear} год`;
+    : taxOwes ? '~ Доплата на сегодня' : 'Удержали банки · оценка';
   const taxOverNote = !ty.agent
     ? null
     : taxOwes
       ? `Банки удержали ${formatMoney(ty.fact.withheld, { currency: cur, kopecks: 'hide' })}`
-      : 'Всё удержали банки, доплачивать не нужно';
+      : position ? 'Итог за год рассчитает ФНС' : 'Уточните доход для расчёта доплаты';
   // Спрашиваем про доход, только когда ответ что-то меняет.
-  const askIncome = ty.agent && data.params.incomeOver24 === undefined && ty.full.base > 0;
+  const askIncome = ty.agent && !position;
   // Колонки для быстрого считывания — только те, где есть что показать.
   // С 2027 года площадка удерживает с каждой выплаты, «уже / ещё» не нужно.
   const taxCells: { key: string; label: string; value: number; color: string }[] = ty.agent ? (
@@ -749,8 +753,9 @@ export default function HomeScreen() {
                     {taxOver ? taxOverLabel : 'Осталось без налога'}
                   </Text>
                   <View style={styles.txHeadRight}>
-                    <Pressable style={styles.txRatePill} onPress={() => router.push('/settings/tax')} hitSlop={8}>
-                      <Text style={styles.txRateText}>{formatRates(ty.rates)}</Text>
+                    <Pressable style={styles.txRatePill} accessibilityRole="button"
+                      accessibilityLabel={position ? `Оценка НДФЛ на сегодня ${position.rate}%` : 'Настройки налога'} onPress={() => router.push('/settings/tax')} hitSlop={8}>
+                      <Text style={styles.txRateText}>{!ty.agent ? formatRates(ty.rates) : position ? `НДФЛ ~${position.rate}%` : 'Уточнить НДФЛ'}</Text>
                     </Pressable>
                     <Pressable hitSlop={6} accessibilityRole="button" accessibilityLabel="Пояснение к налогу"
                       accessibilityState={{ expanded: taxOpen }} onPress={() => { tapBuzz(); setTaxOpen(v => !v); }}>
@@ -806,7 +811,7 @@ export default function HomeScreen() {
                         hitSlop={6}
                       >
                         <MaterialCommunityIcons name="help-circle-outline" size={16} color={tokens.accent.base} />
-                        <Text style={styles.txInfoText}>Уточнить ставку: доход больше 2,4 млн ₽?</Text>
+                        <Text style={styles.txInfoText}>Уточнить доход для расчёта НДФЛ</Text>
                         <MaterialIcons name="chevron-right" size={18} color={tokens.accent.base} />
                       </Pressable>
                     ) : null}

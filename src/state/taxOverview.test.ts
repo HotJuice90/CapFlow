@@ -1,6 +1,7 @@
 import type { Asset } from '@/domain/types';
 import { emptyAppData, type AppData } from '@/storage/types';
 import { taxOverview } from './taxOverview';
+import * as taxModel from './taxYear';
 import { taxYear } from './taxYear';
 
 const mid = new Date(2027, 6, 1);
@@ -124,4 +125,130 @@ test('архивный актив не продолжает получать п�
   expect(r.banks[0].paid).toBeCloseTo(350_000 * 31 / 334, 5);
   expect(r.banks[0].annualPaid).toBeCloseTo(r.banks[0].paid, 5);
   expect(r.banks[0].crossing).toBeUndefined();
+});
+
+describe('Текущая ступень и годовой прогноз', () => {
+  const dec = new Date(2027, 11, 31);
+  const withIncome = (amount: number, ...assets: Asset[]) => {
+    const data = make(...assets);
+    data.params.otherIncome = { year: 2027, amount, basis: 'yearGross' };
+    return data;
+  };
+
+  test.each([
+    [4_800_000, 13, 15, 2_400_000],
+    [10_000_000, 15, 18, 5_000_000],
+    [40_000_000, 18, 20, 20_000_000],
+    [100_000_000, 20, 22, 50_000_000],
+  ])('при годовом доходе %i повышенная ставка только после порога', (amount, rate, nextRate, threshold) => {
+    const data = withIncome(amount);
+    const day = (date: string) => taxOverview(data, 2027, dec, date);
+    expect(day('2027-06-29').position?.rate).toBe(rate);
+    const exact = day('2027-06-30');
+    expect(exact.position).toMatchObject({ rate, nextRate, baseRub: threshold, leftRub: 0 });
+    expect(exact.transition).toBe('2027-07-01');
+    expect(day('2027-07-01').position?.rate).toBe(nextRate);
+    expect(day('2027-12-31').position?.toPay).toBe(0);
+  });
+
+  test('зарплата на руки пересчитывается за год, в январе учитывается только прошедшая часть', () => {
+    const data = make();
+    data.params.otherIncome = { year: 2027, amount: 344_000, basis: 'monthNet' };
+    const jan = taxOverview(data, 2027, new Date(2027, 0, 2));
+    expect(jan.annual.otherIncome).toBeCloseTo(4_800_000, 5);
+    expect(jan.position?.rate).toBe(13);
+    expect(jan.position?.other).toBeCloseTo(400_000 / 31, 6);
+    expect(jan.transition).toBe('2027-07-01');
+    expect(jan.annual.rates).toEqual([15]);
+    expect(taxOverview(data, 2027, new Date(2027, 0, 1)).position?.other).toBe(0);
+  });
+
+  test('ранняя выплата и поздняя зарплата: удержание банка не меняется, годовая доплата сохраняется', () => {
+    const term = { ...deposit('1', 'A', 200_000), openDate: '2026-01-01', endDate: '2027-01-01', amount: 2_000_000 };
+    const data = withIncome(4_800_000, term);
+    const jan = taxOverview(data, 2027, dec, '2027-01-01');
+    expect(jan.limitDate).toBe('2027-01-01');
+    expect(jan.position?.baseRub).toBeCloseTo(40_000 + 400_000 / 31, 5);
+    expect(jan.position?.toPay).toBeCloseTo(0, 5);
+    expect(jan.point.withheld).toBeCloseTo(5200, 5);
+    expect(jan.annual.full.toPay).toBeCloseTo(800, 5);
+    expect(jan.transition).toBe('2027-06-28');
+    const later = taxOverview(data, 2027, dec, '2027-06-30');
+    expect(later.position?.rate).toBe(15);
+    expect(later.position?.toPay).toBeCloseTo(800, 5);
+    expect(later.point.withheld).toBeCloseTo(5200, 5);
+    expect(later.annual.full).toEqual(jan.annual.full);
+  });
+
+  test('общий лимит один, купон вне лимита, прогрессия по совокупной базе', () => {
+    const data = withIncome(4_970_000, deposit('1', 'A', 100_000), deposit('2', 'B', 100_000), deposit('3', 'C', 10_000));
+    data.instruments[2].typeId = 'bond';
+    const r = taxOverview(data, 2027, dec, '2027-12-31');
+    expect(r.point.base).toBeCloseTo(40_000, 5);
+    expect(r.position?.baseRub).toBeCloseTo(5_020_000, 5);
+    expect(r.position?.rate).toBe(18);
+    expect(r.point.withheld).toBe(0);
+    expect(r.point.platform.tax).toBeCloseTo(1300, 5);
+    expect(r.position?.toPay).toBeCloseTo(30_000 * 0.15 + 20_000 * 0.18 - 1300, 5);
+    expect(r.position?.toPay).toBe(r.annual.full.toPay);
+  });
+
+  test('флаг, старая ставка и сумма другого года не задают текущую ступень', () => {
+    for (const flag of [true, undefined]) {
+      const data = make(deposit('1', 'A', 200_000));
+      data.params.incomeOver24 = flag;
+      data.params.taxRate = 15;
+      data.params.otherIncome = flag ? { year: 2026, amount: 8_000_000, basis: 'yearGross' } : undefined;
+      const r = taxOverview(data, 2027, mid);
+      expect(r.position).toBeUndefined();
+      expect(r.transition).toBeUndefined();
+      expect(r.annual.full.toPay).toBeCloseTo(800, 5);
+      expect(taxOverview(data, 2026, mid).position).toBeUndefined();
+    }
+  });
+
+  test('курс пересчитывает базу в рубли, дату не сдвигает', () => {
+    const data = withIncome(4_800_000, deposit('1', 'A', 200_000));
+    data.settings.defaultCurrency = 'USD';
+    data.manualRates.USD = 100;
+    const r = taxOverview(data, 2027, dec, '2027-12-31');
+    expect(r.position?.baseRub).toBeCloseTo(4_840_000, 5);
+    expect(r.position?.leftRub).toBeCloseTo(160_000, 5);
+    expect(r.position?.toPay).toBeCloseTo(8, 5);
+  });
+});
+
+test('для смены даты повторный дневной график не нужен, после правки данных прогноз обновляется', () => {
+  const data = make(deposit('1', 'A', 250_000));
+  const series = jest.spyOn(taxModel, 'taxCurve');
+  try {
+    const first = taxOverview(data, 2027, mid);
+    expect(first.limitDate).toBe('2027-12-10');
+    taxOverview(data, 2027, mid, '2027-02-12');
+    expect(series.mock.calls.filter(call => call[2].length >= 365)).toHaveLength(1);
+    const edited = { ...data, assets: [{ ...data.assets[0], endDate: '2027-11-15' }] };
+    expect(taxOverview(edited, 2027, mid).limitDate).toBe('2027-11-15');
+    expect(series.mock.calls.filter(call => call[2].length >= 365)).toHaveLength(2);
+  } finally {
+    series.mockRestore();
+  }
+});
+
+test('ответ «нет» без суммы не даёт точного остатка, малая выплата не подменяет его зарплатой', () => {
+  const data = make(deposit('1', 'A', 200_000));
+  data.params.incomeOver24 = false;
+  data.params.otherIncome = undefined;
+  const r = taxOverview(data, 2027, mid);
+  expect(r.position?.rate).toBe(13);
+  expect(r.position?.leftRub).toBeUndefined();
+  expect(r.transition).toBeUndefined();
+});
+
+test('порог на дату по доходу до налога, февраль високосного года и переход между годами', () => {
+  const data = make();
+  data.params.otherIncome = { year: 2028, amount: 3_600_000, basis: 'yearGross' };
+  const march = new Date(2028, 2, 1);
+  expect(taxOverview(data, 2028, march).position?.baseRub).toBe(600_000);
+  expect(taxOverview(data, 2028, march, '2028-02-28').position?.other).toBeCloseTo(300_000 * (1 + 28 / 29), 5);
+  expect(taxOverview(data, 2027, march).position).toBeUndefined();
 });
